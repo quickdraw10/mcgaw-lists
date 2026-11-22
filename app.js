@@ -15,6 +15,7 @@ const FAMILY = [
 ];
 
 const IC = {
+  bus: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 10h15M8 17.5V20M16 17.5V20"/><circle cx="8" cy="14" r=".9"/><circle cx="16" cy="14" r=".9"/>',
   voice: '<path d="M12 3v18M8 7v10M16 7v10M4 10.5v3M20 10.5v3"/>',
   cart: '<path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h7.6a2 2 0 0 0 2-1.5L20.5 8H6.2"/><circle cx="10" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16.2 9.5"/>',
@@ -33,6 +34,7 @@ const IC = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/>',
   person: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6.3 7.5-6.3s6.7 2.3 7.5 6.3"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15ZM10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   house: '<path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1Z"/>',
   flag: '<path d="M5 21V4M5 4.5h11l-2 4 2 4H5"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5l1-12.5M9 7V4.5h6V7"/>',
@@ -311,6 +313,16 @@ class SupaStore {
     }
     return data;
   }
+  async bus() {
+    const { data, error } = await this.sb.functions.invoke('bus', { body: {} });
+    if (error) {
+      let msg = error.message, missing = false;
+      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch { missing = true; }
+      if (/Failed to send|not found|404/i.test(msg) || error.context?.status === 404) missing = true;
+      const e = new Error(msg); e.missing = missing; throw e;
+    }
+    return data;
+  }
   async outlook(action, payload = {}) {
     const { data, error } = await this.sb.functions.invoke('outlook', { body: { action, ...payload } });
     if (error) {
@@ -417,6 +429,15 @@ class DemoStore {
   async insertIgnore(t, rows, key) { if (!this.db[t]) this.db[t] = []; const have = new Set(this.db[t].map((r) => r[key])); this.db[t].push(...rows.filter((r) => !have.has(r[key]))); this.persist(); }
   async todo() { throw new Error('Microsoft To Do sync works once the app is connected to Supabase'); }
   async outlook() { throw new Error('Outlook works once the app is connected to Supabase'); }
+  async bus() {
+    // Demo: a pretend board so you can see how it looks
+    const t = (m) => new Date(Date.now() + m * 60000).toISOString();
+    return { stop: 'Lady Bay, Primary School', towards: 'City Centre', live: true, updated: new Date().toISOString(), departures: [
+      { line: '11', dest: 'City Centre', scheduled: t(2), expected: t(4), live: true },
+      { line: '11C', dest: 'City Centre', scheduled: t(14), expected: t(14), live: true },
+      { line: '11', dest: 'City Centre', scheduled: t(26), expected: null, live: false },
+      { line: '11', dest: 'City Centre', scheduled: t(41), expected: null, live: false }] };
+  }
 }
 
 function seedDemo() {
@@ -610,7 +631,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id] = h.split('/');
   if (name === 'list' && id) return { name: 'list', id };
-  if (['mine', 'activity', 'family', 'countdowns', 'budget', 'tv'].includes(name)) return { name };
+  if (['today', 'mine', 'activity', 'family', 'countdowns', 'budget', 'tv'].includes(name)) return { name };
   return { name: 'home' };
 }
 const go = (hash) => { location.hash = hash; };
@@ -626,6 +647,7 @@ function render() {
   let html = '';
   if (!S.ready) html = '<div class="empty">Loading…</div>';
   else if (r.name === 'list') html = listView(r.id);
+  else if (r.name === 'today') html = todayView();
   else if (r.name === 'mine') html = mineView();
   else if (r.name === 'activity') html = activityView();
   else if (r.name === 'family') html = familyView();
@@ -663,7 +685,8 @@ function tvView() {
   const t = today(), d1 = ymd(addDays(new Date(), 1)), wk = ymd(addDays(new Date(), 7));
   const people = membersSorted();
   const now = new Date();
-  const clock = `<div class="tv-clock"><b data-clock>${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b><span>${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>`;
+  setTimeout(() => wxFetch(), 0);
+  const clock = `<div class="tv-clock">${wxMini()}<b data-clock>${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</b><span>${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>`;
   const chips = `<div class="tv-who">${[['family', 'Everyone'], ...people.map((m) => [m.id, m.name])].map(([k, n]) => `<button class="${who === k ? 'on' : ''}" data-a="setUi" data-k="tvWho" data-v="${k}">${k === 'family' ? '' : avatar(k, 26)}${esc(n)}</button>`).join('')}<button class="tv-exit" data-a="go" data-h="#/family">Exit</button></div>`;
   // Dinner
   const ml = tvBest('meals');
@@ -721,7 +744,7 @@ function renderTabs(r) {
   const mine = myOpenTasks().length;
   const u = unreadCount();
   const tab = (key, hash, ic, label, badge) => `<button class="${r.name === key ? 'on' : ''}" data-a="go" data-h="${hash}">${icon(ic, 26, 1.8)}${badge ? `<span class="badge">${badge}</span>` : ''}<span>${label}</span></button>`;
-  tb.innerHTML = (wide ? '<div class="side-brand">McGaw Lists</div>' : '') + tab('home', '#/', 'house', 'Lists') + tab('mine', '#/mine', 'person', 'My tasks', mine || '') + tab('activity', '#/activity', 'bell', 'Activity', u || '') + tab('family', '#/family', 'people', 'Family');
+  tb.innerHTML = (wide ? '<div class="side-brand">McGaw Lists</div>' : '') + tab('home', '#/', 'house', 'Lists') + tab('today', '#/today', 'sun', 'Today') + tab('mine', '#/mine', 'person', 'My tasks', mine || '') + tab('activity', '#/activity', 'bell', 'Activity', u || '') + tab('family', '#/family', 'people', 'Family');
 }
 
 /* ---------- Home ---------- */
@@ -816,6 +839,7 @@ function homeView() {
     if (id === 'tiles') { flush(); if (!hidden) out += tiles; continue; }
     if (id === 'budget') { flush(); if (!hidden && canBudget()) out += budgetTile(); continue; }
     if (id === 'countdowns') { flush(); if (!hidden) out += homeCountdowns(); continue; }
+    if (id === 'bus') { flush(); if (!hidden) out += busBoard(); continue; }
     if (!TYPES[id] || !S.data.lists.length) continue;
     if (hidden && S.filter !== id) continue;
     if (!chipsDone) { flush(); out += chips; chipsDone = true; }
@@ -836,12 +860,203 @@ function homeView() {
   <button class="link-btn home-edit" data-a="editHome">${icon('grip', 16, 2.4)} Edit home screen</button>`;
 }
 
+/* ---------- Bus departure board (Green 11, Lady Bay → town) ---------- */
+const BUS = { data: null, at: 0, err: '', missing: false, busy: false };
+async function busFetch(force) {
+  if (BUS.busy || BUS.missing || (!force && Date.now() - BUS.at < 28000)) return;
+  BUS.busy = true;
+  try { BUS.data = await store.bus(); BUS.err = ''; }
+  catch (e) { BUS.err = e.message; if (e.missing) BUS.missing = true; }
+  BUS.at = Date.now(); BUS.busy = false;
+  const el = document.getElementById('busboard');
+  if (BUS.missing) { if (el) el.remove(); return; }
+  if (el) el.outerHTML = busBoard(true);
+}
+function busRow(d) {
+  const when = new Date(d.expected || d.scheduled);
+  const mins = Math.round((when - Date.now()) / 60000);
+  // Like the real stop: live buses count down in minutes, timetable-only buses show the clock time
+  const right = d.expected ? (mins <= 1 ? 'Due' : `${mins} min`) : when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const late = d.expected && d.scheduled && new Date(d.expected) - new Date(d.scheduled) > 120000;
+  return `<div class="bb-row"><span class="bb-line">${esc(d.line)}</span><span class="bb-dest">${esc(d.dest)}</span><span class="bb-time ${late ? 'late' : ''}">${right}</span></div>`;
+}
+function busBoard(skipFetch) {
+  if (!skipFetch) setTimeout(() => busFetch(), 0);
+  if (BUS.missing) return '';
+  const D = BUS.data;
+  const clock = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  let body;
+  if (!D && !BUS.err) body = '<div class="bb-msg">Getting bus times…</div>';
+  else if (!D) body = `<div class="bb-msg">${esc(BUS.err)}</div>`;
+  else if (!D.departures.length) body = '<div class="bb-msg">No more buses today</div>';
+  else body = D.departures.slice(0, 4).map(busRow).join('');
+  const foot = D ? (D.live === false ? 'Timetable times — live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Live estimates from bus positions' : 'Timetable times') : '';
+  return `<div class="busboard" id="busboard" data-a="busRefresh" role="region" aria-label="Bus departures">
+    <div class="bb-head"><span>${esc(D?.stop || 'Lady Bay, Primary School')}</span><span class="bb-clock" data-busclock>${clock}</span></div>
+    <div class="bb-sub">Towards ${esc(D?.towards || 'City Centre')}</div>
+    ${body}
+    ${foot ? `<div class="bb-foot">${foot}${BUS.err && D ? ' · couldn’t refresh' : ''}</div>` : ''}
+  </div>`;
+}
+// Refresh every 30 seconds while the home screen is showing
+setInterval(() => {
+  const el = document.getElementById('busboard');
+  if (!el || document.visibilityState !== 'visible') return;
+  if (Date.now() - BUS.at >= 28000) busFetch(); else el.outerHTML = busBoard(true);
+}, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && document.getElementById('busboard')) busFetch(true); });
+
+/* ---------- Weather (Open-Meteo: free, no key) — Lady Bay, West Bridgford ---------- */
+const WX_URL = 'https://api.open-meteo.com/v1/forecast?latitude=52.937&longitude=-1.122'
+  + '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day'
+  + '&hourly=temperature_2m,precipitation_probability,weather_code,is_day'
+  + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset'
+  + '&timezone=Europe%2FLondon&forecast_days=6&wind_speed_unit=mph';
+const WX = { data: null, at: 0, err: '', busy: false };
+try { const c = JSON.parse(localStorage.getItem('mcgaw-wx') || 'null'); if (c && Date.now() - c.at < 3 * 3600e3) Object.assign(WX, { data: c.data, at: c.at }); } catch { /* */ }
+async function wxFetch(force) {
+  if (WX.busy || (!force && Date.now() - WX.at < 15 * 60e3)) return;
+  WX.busy = true;
+  try {
+    const r = await fetch(WX_URL);
+    if (!r.ok) throw new Error('Weather unavailable');
+    WX.data = await r.json(); WX.err = ''; WX.at = Date.now();
+    try { localStorage.setItem('mcgaw-wx', JSON.stringify({ at: WX.at, data: WX.data })); } catch { /* */ }
+  } catch (e) { WX.err = 'Couldn’t get the weather'; WX.at = Date.now() - 13 * 60e3; }
+  WX.busy = false;
+  if (route().name === 'today') render();
+  else { const m = document.querySelector('[data-wxmini]'); if (m) m.outerHTML = wxMini(); }
+}
+const WMO = {
+  0: ['Clear', '☀️', '🌙'], 1: ['Mostly clear', '🌤️', '🌙'], 2: ['Partly cloudy', '⛅', '☁️'], 3: ['Cloudy', '☁️'],
+  45: ['Fog', '🌫️'], 48: ['Freezing fog', '🌫️'], 51: ['Light drizzle', '🌦️'], 53: ['Drizzle', '🌦️'], 55: ['Heavy drizzle', '🌧️'],
+  56: ['Freezing drizzle', '🌧️'], 57: ['Freezing drizzle', '🌧️'], 61: ['Light rain', '🌦️'], 63: ['Rain', '🌧️'], 65: ['Heavy rain', '🌧️'],
+  66: ['Freezing rain', '🌧️'], 67: ['Freezing rain', '🌧️'], 71: ['Light snow', '🌨️'], 73: ['Snow', '🌨️'], 75: ['Heavy snow', '❄️'], 77: ['Snow grains', '🌨️'],
+  80: ['Showers', '🌦️'], 81: ['Showers', '🌧️'], 82: ['Heavy showers', '⛈️'], 85: ['Snow showers', '🌨️'], 86: ['Snow showers', '❄️'],
+  95: ['Thunderstorm', '⛈️'], 96: ['Thunder & hail', '⛈️'], 99: ['Thunder & hail', '⛈️'],
+};
+const wxName = (c) => (WMO[c] || ['—'])[0];
+const wxIcon = (c, day = 1) => { const w = WMO[c] || ['', '🌡️']; return !day && w[2] ? w[2] : w[1]; };
+const deg = (t) => `${Math.round(t)}°`;
+const hhmm = (iso) => iso.slice(11, 16);
+const nowLocal = () => { const d = new Date(); return `${ymd(d)}T${String(d.getHours()).padStart(2, '0')}:00`; };
+// Next hour index from the hourly arrays
+function wxHourIdx(H) { const n = nowLocal(); const i = H.time.findIndex((t) => t >= n); return i < 0 ? 0 : i; }
+function wxAt(H, day, hm) { const i = H.time.indexOf(`${day}T${hm}`); return i < 0 ? null : { t: H.temperature_2m[i], p: H.precipitation_probability[i] ?? 0, c: H.weather_code[i], d: H.is_day?.[i] ?? 1 }; }
+// One plain-English line about the next 12 hours
+function wxAdvice(D) {
+  const H = D.hourly, i0 = wxHourIdx(H), out = [];
+  const next = H.time.slice(i0, i0 + 12).map((t, k) => ({ t, p: H.precipitation_probability[i0 + k] ?? 0, temp: H.temperature_2m[i0 + k], c: H.weather_code[i0 + k] }));
+  const wet = next.find((h) => h.p >= 50);
+  const snow = next.find((h) => [71, 73, 75, 77, 85, 86].includes(h.c));
+  if (snow) out.push(`Snow possible around ${hhmm(snow.t)}`);
+  else if (wet) out.push(wet === next[0] ? 'Rain about now — take a coat' : `Rain likely from about ${hhmm(wet.t)} — take a coat`);
+  else if (next.every((h) => h.p < 20)) out.push('Dry for the next 12 hours');
+  const cold = Math.min(...next.map((h) => h.temp));
+  if (cold <= 1) out.push('frosty — allow time to de-ice the car');
+  if (D.current.wind_speed_10m >= 25) out.push('very windy');
+  const s = out.join(', ');
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+function wxCard() {
+  setTimeout(() => wxFetch(), 0);
+  const D = WX.data;
+  if (!D) return `<section class="dash-card wx" id="wxcard"><div class="dash-k" style="--c:#1AA3D9">Weather · Lady Bay</div><div class="wx-msg">${WX.err ? esc(WX.err) : 'Getting the forecast…'}</div></section>`;
+  const C = D.current, H = D.hourly, Dy = D.daily;
+  const i0 = wxHourIdx(H);
+  const hours = H.time.slice(i0, i0 + 12).map((t, k) => { const i = i0 + k; const p = H.precipitation_probability[i] ?? 0;
+    return `<div class="wx-h"><span>${k ? hhmm(t).slice(0, 2) : 'Now'}</span><b>${wxIcon(H.weather_code[i], H.is_day?.[i])}</b><span class="wx-t">${deg(H.temperature_2m[i])}</span><span class="wx-p ${p >= 50 ? 'wet' : ''}">${p >= 10 ? p + '%' : ''}</span></div>`; }).join('');
+  const days = Dy.time.slice(0, 6).map((d, i) => `<div class="wx-d"><span>${i === 0 ? 'Today' : new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' })}</span><b>${wxIcon(Dy.weather_code[i])}</b><span class="wx-rng"><em>${deg(Dy.temperature_2m_min[i])}</em> ${deg(Dy.temperature_2m_max[i])}</span><span class="wx-p ${Dy.precipitation_probability_max[i] >= 50 ? 'wet' : ''}">${Dy.precipitation_probability_max[i] >= 10 ? Dy.precipitation_probability_max[i] + '%' : ''}</span></div>`).join('');
+  const adv = wxAdvice(D);
+  const sr = hhmm(Dy.sunrise[0]), ss = hhmm(Dy.sunset[0]);
+  const light = Math.round((new Date(Dy.sunset[0]) - new Date(Dy.sunrise[0])) / 60000);
+  return `<section class="dash-card wx" id="wxcard" data-a="wxRefresh">
+    <div class="dash-k" style="--c:#1AA3D9">Weather · Lady Bay</div>
+    <div class="wx-now"><span class="wx-big">${wxIcon(C.weather_code, C.is_day)}</span>
+      <div><div class="wx-temp">${deg(C.temperature_2m)}</div><div class="wx-cond">${wxName(C.weather_code)}</div></div>
+      <div class="wx-facts"><span>Feels like <b>${deg(C.apparent_temperature)}</b></span><span>High <b>${deg(Dy.temperature_2m_max[0])}</b> · Low <b>${deg(Dy.temperature_2m_min[0])}</b></span><span>Wind <b>${Math.round(C.wind_speed_10m)} mph</b></span></div></div>
+    ${adv ? `<div class="wx-adv">${esc(adv)}</div>` : ''}
+    <div class="wx-hours">${hours}</div>
+    <div class="wx-days">${days}</div>
+    <div class="wx-sun"><span>🌅 Sunrise <b>${sr}</b></span><span>🌇 Sunset <b>${ss}</b></span><span>${Math.floor(light / 60)}h ${light % 60}m daylight</span></div>
+  </section>`;
+}
+// Small temperature for the TV clock
+function wxMini() {
+  const C = WX.data?.current;
+  return `<span class="wx-mini" data-wxmini>${C ? `${wxIcon(C.weather_code, C.is_day)} ${deg(C.temperature_2m)}` : ''}</span>`;
+}
+// The school run: weather at drop-off and pick-up for the next school day
+function schoolRunCard() {
+  const D = WX.data; if (!D) return '';
+  const now = new Date(); let d = new Date(now); const hm = now.getHours() * 60 + now.getMinutes();
+  if (hm > 15 * 60 + 30 || [0, 6].includes(d.getDay())) { do d = addDays(d, 1); while ([0, 6].includes(d.getDay())); }
+  const day = ymd(d), isToday = day === today();
+  const slots = [['Drop-off', '08:00'], ['Pick-up', '15:00']].filter(([, t]) => !(isToday && t === '08:00' && hm > 9 * 60));
+  const rows = slots.map(([n, t]) => { const w = wxAt(D.hourly, day, t); if (!w) return '';
+    const tip = [71, 73, 75, 77, 85, 86].includes(w.c) ? 'Snow — boots & gloves' : w.p >= 50 ? 'Coats & umbrellas' : w.p >= 30 ? 'Pack a coat' : w.t <= 4 ? 'Hats & gloves' : w.t >= 22 ? 'Sun cream & water' : 'Dry';
+    return `<div class="sr-row"><span class="sr-n">${n}<small>${n === 'Drop-off' ? '8:30' : '3:15'}</small></span><b>${wxIcon(w.c, w.d)}</b><span class="sr-t">${deg(w.t)}</span><span class="sr-tip ${w.p >= 50 ? 'wet' : ''}">${tip}${w.p >= 10 ? ` · ${w.p}%` : ''}</span></div>`; }).join('');
+  if (!rows) return '';
+  return `<section class="dash-card"><div class="dash-k" style="--c:#FF9500">School run · ${isToday ? 'today' : d.toLocaleDateString('en-GB', { weekday: 'long' })}</div>${rows}</section>`;
+}
+setInterval(() => { if (route().name === 'today' && document.visibilityState === 'visible') wxFetch(); }, 5 * 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (route().name === 'today' || route().name === 'tv')) wxFetch(); });
+
+/* ---------- Today: a family dashboard ---------- */
+function todayView() {
+  const t = today(), now = new Date();
+  // Dinner
+  const ml = S.data.lists.find((l) => l.type === 'meals');
+  let dinner = '';
+  if (ml) {
+    const s = S.data.meal_slots.find((m) => m.list_id === ml.id && m.day === t && m.slot === 'dinner') || {};
+    const stat = (id) => S.data.meal_presence.find((p) => p.list_id === ml.id && p.day === t && p.slot === 'dinner' && p.member === id)?.status || 'home';
+    const eaters = listMembers(ml);
+    const homeN = eaters.filter((m) => stat(m.id) !== 'out').length;
+    dinner = `<section class="dash-card tap" data-a="go" data-h="#/list/${ml.id}"><div class="dash-k" style="--c:${TYPES.meals.colour}">Dinner tonight</div>
+      <div class="dash-big">${esc(s.meal || 'Not planned yet')}</div>
+      <div class="dash-sub">${s.cook ? `${esc(memberName(s.cook))} cooking · ` : ''}${homeN} home</div>
+      <div class="dash-eaters">${eaters.map((m) => `<span class="tv-eater ${stat(m.id)}">${avatar(m.id, 34)}<i>${stat(m.id) === 'out' ? 'out' : stat(m.id) === 'late' ? 'late' : ''}</i></span>`).join('')}</div></section>`;
+  }
+  // My tasks due
+  const mine = myOpenTasks();
+  const due = mine.filter((i) => i.due && i.due <= t).sort((a, b) => a.due.localeCompare(b.due) || (b.priority || 0) - (a.priority || 0));
+  const wk = ymd(addDays(now, 7));
+  const soon = mine.filter((i) => i.due && i.due > t && i.due <= wk).length;
+  const tasks = `<section class="dash-card"><div class="dash-k" style="--c:#0A84FF">Due for you · ${due.length}</div>
+    ${due.length ? due.slice(0, 6).map((i) => `<button class="dash-task" data-a="toggle" data-id="${i.id}"><span class="tv-dot" style="--c:${['#8E8E93', '#0A84FF', '#FF9F0A', '#FF453A'][i.priority || 0]}"></span><span class="dash-tt">${esc(i.text)}</span><span class="dash-due ${i.due < t ? 'late' : ''}">${i.due < t ? 'Overdue' : 'Today'}</span></button>`).join('') + (due.length > 6 ? `<div class="dash-more">+${due.length - 6} more</div>` : '') : '<div class="dash-sub">Nothing due today 🎉</div>'}
+    <button class="link-btn dash-link" data-a="go" data-h="#/mine">${soon ? `${soon} more this week · ` : ''}All my tasks ›</button></section>`;
+  // Countdowns
+  const cds = (S.data.countdowns || []).filter((c) => new Date(c.target) > new Date(Date.now() - 864e5)).sort((a, b) => a.target.localeCompare(b.target)).slice(0, 3);
+  const cdCard = cds.length ? `<section class="dash-card tap" data-a="go" data-h="#/countdowns"><div class="dash-k" style="--c:#5E5CE6">Coming up</div>
+    ${cds.map((c) => `<div class="tv-cdrow dash-cd"><span><i class="dash-dot" style="--c:${cdColour(c)}"></i>${esc(c.title)}</span>${cdBox(c, 'chip')}</div>`).join('')}</section>` : '';
+  // Notices
+  const notes = S.data.items.filter((i) => getList(i.list_id)?.type === 'notice' && !i.parent_id && !i.done && !expired(i))
+    .sort((a, b) => (b.data?.pinned ? 1 : 0) - (a.data?.pinned ? 1 : 0) || String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, 3);
+  const noteCard = notes.length ? `<section class="dash-card tap" data-a="noticeTile"><div class="dash-k" style="--c:${TYPES.notice.colour}">Notice board</div>
+    <div class="dash-notes">${notes.map((n) => `<div class="tv-note" style="--n:${n.data?.colour || '#FFD60A'}"><b>${esc(n.text)}</b><span>${esc(memberName(n.created_by))}</span></div>`).join('')}</div></section>` : '';
+  // Shopping
+  const sl = S.data.lists.filter((l) => l.type === 'shopping');
+  const toGet = sl.flatMap((l) => itemsOf(l.id).filter((i) => !i.done));
+  const shopCard = sl.length ? `<section class="dash-card tap" data-a="go" data-h="#/list/${sl[0].id}"><div class="dash-k" style="--c:${TYPES.shopping.colour}">Shopping · ${toGet.length} to get</div>
+    <div class="tv-shop dash-shop">${toGet.length ? toGet.slice(0, 10).map((i) => `<span>${esc(i.text)}</span>`).join('') + (toGet.length > 10 ? `<span class="muted">+${toGet.length - 10}</span>` : '') : '<span class="muted">All done</span>'}</div></section>` : '';
+  const bus = BUS.missing ? '' : `<section class="dash-bus">${busBoard()}</section>`;
+  return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
+  <h1 class="large">Today</h1>
+  <div class="dash">
+    <div class="dash-col">${wxCard()}${schoolRunCard()}</div>
+    <div class="dash-col">${bus}${dinner}${tasks}</div>
+    <div class="dash-col">${cdCard}${noteCard}${shopCard}</div>
+  </div>`;
+}
+
 /* ---------- Home layout (saved on this iPhone) ---------- */
 function homeBlocks() {
   return [
     { id: 'tiles', name: 'Quick view', desc: 'My tasks, dinner, shopping, notices', ic: 'house', c: '#0A84FF' },
     { id: 'budget', name: 'Budget', desc: 'Only you and Louise see this', ic: 'brief', c: '#248A3D', show: canBudget() },
     { id: 'countdowns', name: 'Countdowns', ic: 'cal', c: '#5E5CE6', show: !missing('countdowns') },
+    { id: 'bus', name: 'Bus times', desc: 'Green 11 from Lady Bay into town, live', ic: 'bus', c: '#00A651', show: !BUS.missing },
     ...TYPE_ORDER.map((t) => ({ id: t, name: TYPES[t].name, desc: `${S.data.lists.filter((l) => l.type === t).length} list${S.data.lists.filter((l) => l.type === t).length === 1 ? '' : 's'}`, ic: TYPES[t].icon, c: TYPES[t].colour })),
   ];
 }
@@ -2031,6 +2246,7 @@ function passwordSheet() {
    Actions
    ============================================================ */
 const A = {
+  wxRefresh: () => wxFetch(true),
   go: (el) => { if (S.sheets.length) { S.sheets = []; } go(el.dataset.h); },
   filter: (el) => { S.filter = el.dataset.k; render(); },
   toggleUi: (el) => { S.ui[el.dataset.k] = !ui(el.dataset.k, el.dataset.k.startsWith('showDone') ? getList(el.dataset.k.slice(9))?.type === 'shopping' : el.dataset.k.startsWith('showPast')); render(); },
@@ -2531,6 +2747,7 @@ const A = {
   setMode: (el) => { setPref('mode', el.dataset.v); applyAppearance(); render(); },
   setTheme: (el) => { setPref('theme', el.dataset.v); applyAppearance(); render(); renderSheets(true); },
   openThemes: () => openSheet({ kind: 'themes' }),
+  busRefresh: () => busFetch(true),
   changePassword: () => openSheet({ kind: 'password' }),
   themeCustomFrom: () => {
     const t = currentTheme();

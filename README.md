@@ -142,3 +142,14 @@ On a laptop or desktop (1000px+ wide) the app switches to a sidebar, flows list 
 
 ## Spreadsheet import
 Family → **Import a spreadsheet** (or Import → Spreadsheet). Reads an Excel/CSV sheet with an **Action** column (plus optional person, **Due**, **Status**) — e.g. the weekly Commercial Meeting actions. Picks your rows (and whole-team ones), turns “ASAP / Overdue / This week / Fri 13 Nov / Before Mon 16 Nov / Ongoing” into dates and priorities, and lets you review before adding. Re-importing skips actions already added. The reader (`vendor/xlsx.full.min.js`, SheetJS, Apache-2.0) ships with the app.
+
+## Today page
+The **Today** tab is a family dashboard: weather for Lady Bay (Open-Meteo — free, no key), a "take a coat" line, the next 12 hours and 6 days, sunrise and sunset, the school-run weather for drop-off and pick-up, the live bus board, dinner and who's home, what's due for you, the next countdowns, the notice board and the shopping list. The TV dashboard also shows the temperature by the clock.
+
+## Bus board (Green 11 / 11C, Lady Bay → City Centre)
+Live departures from "Lady Bay, adj Primary School" (3300RU0481). Bus Open Data gives bus positions, not predictions, so the `bus` function works out how late each bus is against its timetable; when no bus is reporting it shows timetable times.
+1. Register for a free API key at data.bus-data.dft.gov.uk (Account → API key).
+2. Supabase → SQL editor → run `supabase/bus.sql`.
+3. Edge Functions → new function `bus` → paste `supabase/functions/bus/index.ts` → deploy (leave **Verify JWT on**).
+4. Edge Functions → Secrets → add `BODS_API_KEY`.
+5. In the app: Edit home screen → switch on **Bus times** and move it where you want. It's always on the Today page.
