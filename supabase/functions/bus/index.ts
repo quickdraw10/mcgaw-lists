@@ -178,16 +178,21 @@ async function buildSchedule(): Promise<Schedule> {
   if (!datasets.length) throw new Error("No NCT timetable found on Bus Open Data");
   const sched: Schedule = { journeys: [], patterns: {}, stops: {} };
   const want = new RegExp(`<LineName>\\s*(${CFG.lines.join("|")})\\s*</LineName>`);
+  // Download each timetable once
+  const bufs: Uint8Array[] = [];
   for (const d of datasets) {
     const r = await fetcher(d.url);
-    if (!r.ok) continue;
-    const buf = new Uint8Array(await r.arrayBuffer());
-    if (buf[0] !== 0x50) { const t = new TextDecoder().decode(buf); if (want.test(t)) parseTxc(t, CFG.stop, CFG.lines, sched); continue; }
-    {
+    if (r.ok) bufs.push(new Uint8Array(await r.arrayBuffer()));
+  }
+  // Only unzip files whose name looks like line 11 first (saves a lot of time); if that finds nothing, read them all
+  const byName = new RegExp(`(^|[^0-9A-Za-z])(${CFG.lines.join("|")})([^0-9A-Za-z]|$)`, "i");
+  const scan = (nameOk: (n: string) => boolean) => {
+    for (const buf of bufs) {
+      if (buf[0] !== 0x50) { const t = new TextDecoder().decode(buf); if (want.test(t)) parseTxc(t, CFG.stop, CFG.lines, sched); continue; }
       const uz = new Unzip();
       uz.register(UnzipInflate);
       uz.onfile = (f) => {
-        if (!/\.xml$/i.test(f.name)) return;
+        if (!/\.xml$/i.test(f.name) || !nameOk(f.name.split("/").pop() || f.name)) return;
         const chunks: Uint8Array[] = [];
         f.ondata = (err, chunk, final) => {
           if (err) return;
@@ -203,7 +208,9 @@ async function buildSchedule(): Promise<Schedule> {
       };
       uz.push(buf, true); // UnzipInflate works synchronously, so every file has been read by now
     }
-  }
+  };
+  scan((n) => byName.test(n));
+  if (!sched.journeys.length) scan((n) => !byName.test(n));
   if (!sched.journeys.length) throw new Error("Couldn’t find Green 11 times for this stop in NCT’s timetable");
   await addStopLocations(sched);
   return sched;

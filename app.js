@@ -316,10 +316,14 @@ class SupaStore {
   async bus() {
     const { data, error } = await this.sb.functions.invoke('bus', { body: {} });
     if (error) {
-      let msg = error.message, missing = false;
-      try { const j = await error.context.json(); if (j.error) msg = j.error; } catch { missing = true; }
-      if (/Failed to send|not found|404/i.test(msg) || error.context?.status === 404) missing = true;
-      const e = new Error(msg); e.missing = missing; throw e;
+      const st = error.context?.status || 0;
+      let j = null;
+      try { j = await error.context.json(); } catch { /* not JSON */ }
+      // Only a real "no such function" hides the board; anything else is shown on it so we can see what's wrong
+      const missing = st === 404 || j?.code === 'NOT_FOUND' || /function was not found/i.test(j?.message || '');
+      let msg = j?.error || j?.message || j?.msg;
+      if (!msg) msg = /Failed to send/i.test(error.message) ? 'Couldn’t reach the bus service' : st ? `Bus service error ${st}${st === 546 ? ' (ran out of time)' : st === 401 ? ' (not signed in)' : ''}` : error.message;
+      const e = new Error(msg); e.missing = missing; e.status = st; throw e;
     }
     return data;
   }
@@ -869,8 +873,7 @@ async function busFetch(force) {
   catch (e) { BUS.err = e.message; if (e.missing) BUS.missing = true; }
   BUS.at = Date.now(); BUS.busy = false;
   const el = document.getElementById('busboard');
-  if (BUS.missing) { if (el) el.remove(); return; }
-  if (el) el.outerHTML = busBoard(true);
+  if (el) el.outerHTML = busBoard(true, route().name === 'today');
 }
 function busRow(d) {
   const when = new Date(d.expected || d.scheduled);
@@ -880,9 +883,10 @@ function busRow(d) {
   const late = d.expected && d.scheduled && new Date(d.expected) - new Date(d.scheduled) > 120000;
   return `<div class="bb-row"><span class="bb-line">${esc(d.line)}</span><span class="bb-dest">${esc(d.dest)}</span><span class="bb-time ${late ? 'late' : ''}">${right}</span></div>`;
 }
-function busBoard(skipFetch) {
+function busBoard(skipFetch, always) {
   if (!skipFetch) setTimeout(() => busFetch(), 0);
-  if (BUS.missing) return '';
+  if (BUS.missing && !always) return '';
+  if (BUS.missing) return `<div class="busboard" id="busboard" data-a="busRefresh"><div class="bb-head"><span>Lady Bay, Primary School</span></div><div class="bb-msg">Bus times aren’t set up yet — the “bus” function wasn’t found in Supabase. Tap to try again.</div></div>`;
   const D = BUS.data;
   const clock = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   let body;
@@ -902,7 +906,7 @@ function busBoard(skipFetch) {
 setInterval(() => {
   const el = document.getElementById('busboard');
   if (!el || document.visibilityState !== 'visible') return;
-  if (Date.now() - BUS.at >= 28000) busFetch(); else el.outerHTML = busBoard(true);
+  if (Date.now() - BUS.at >= 28000) busFetch(); else el.outerHTML = busBoard(true, route().name === 'today');
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && document.getElementById('busboard')) busFetch(true); });
 
@@ -1040,7 +1044,7 @@ function todayView() {
   const toGet = sl.flatMap((l) => itemsOf(l.id).filter((i) => !i.done));
   const shopCard = sl.length ? `<section class="dash-card tap" data-a="go" data-h="#/list/${sl[0].id}"><div class="dash-k" style="--c:${TYPES.shopping.colour}">Shopping · ${toGet.length} to get</div>
     <div class="tv-shop dash-shop">${toGet.length ? toGet.slice(0, 10).map((i) => `<span>${esc(i.text)}</span>`).join('') + (toGet.length > 10 ? `<span class="muted">+${toGet.length - 10}</span>` : '') : '<span class="muted">All done</span>'}</div></section>` : '';
-  const bus = BUS.missing ? '' : `<section class="dash-bus">${busBoard()}</section>`;
+  const bus = `<section class="dash-bus">${busBoard(false, true)}</section>`;
   return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
   <h1 class="large">Today</h1>
   <div class="dash">
@@ -2747,7 +2751,7 @@ const A = {
   setMode: (el) => { setPref('mode', el.dataset.v); applyAppearance(); render(); },
   setTheme: (el) => { setPref('theme', el.dataset.v); applyAppearance(); render(); renderSheets(true); },
   openThemes: () => openSheet({ kind: 'themes' }),
-  busRefresh: () => busFetch(true),
+  busRefresh: () => { BUS.missing = false; busFetch(true); },
   changePassword: () => openSheet({ kind: 'password' }),
   themeCustomFrom: () => {
     const t = currentTheme();
