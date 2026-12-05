@@ -1605,6 +1605,7 @@ const RATINGS = ['U', 'PG', '12A', '12', '15', '18'];
 const RATING_C = { U: '#2E9E44', PG: '#E8B100', '12A': '#F08A00', 12: '#F08A00', 15: '#E5317E', 18: '#D7191C', R18: '#8B0000' };
 const FIX_PRESETS = [
   { n: 'Formula 1', q: 'Formula 1 World Championship — every Grand Prix race, sprint race, sprint qualifying and qualifying session', e: '🏎️' },
+  { n: 'WRC rally', q: 'FIA World Rally Championship (WRC) — each rally weekend: the start, Saturday stages and the final day with the Power Stage', e: '🏁' },
   { n: 'Hull City', q: 'Hull City AFC men’s first team — every fixture in all competitions', e: '⚽' },
   { n: 'Nottingham Forest', q: 'Nottingham Forest men’s first team — every fixture in all competitions', e: '⚽' },
   { n: 'England men’s football', q: 'England men’s national football team — every match (World Cup, qualifiers, Nations League, friendlies)', e: '⚽' },
@@ -1617,6 +1618,7 @@ const TEAM_CRESTS = [
   { src: 'logos/teams/nottingham-forest.png', re: /nottingham forest|\bforest\b(?! green)/i },
   { src: 'logos/teams/england-cricket.png', re: /england/i, also: /cricket|\btest\b|\bodi\b|\bt20|ashes|🏏/i },
   { src: 'logos/teams/england-rugby.png', re: /england/i, also: /rugby|six nations|autumn nations|🏉/i },
+  { src: 'logos/teams/wrc.png', re: /\bwrc\b|world rally|rally (of |de |di )?[a-z]+|rallye|safari rally|monte[- ]carlo/i },
   { src: 'logos/teams/formula-1.png', re: /formula 1|formula one|grand prix|\bf1\b|🏎️/i },
   { src: 'logos/teams/england-football.png', re: /england/i, also: /football|world cup|euro\b|euros|nations league|qualifier|friendly|wembley|⚽/i },
 ];
@@ -1683,7 +1685,7 @@ function watchRow(it, l) {
   if (cd) meta.push(`<button class="pill purple" data-a="editCd" data-id="${cd.id}">⏱ ${esc(cdShort(cd))}</button>`);
   if (d.kind === 'sport' && !live.length) meta.push('<span class="pill">Channel TBC</span>');
   const crest = !d.poster && teamCrest(it);
-  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest ${/formula-1/.test(crest) ? 'wide' : ''}"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
+  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest ${/formula-1|wrc/.test(crest) ? 'wide' : ''}"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
   return `<div class="row item wrow ${it.done ? 'done' : ''}" data-iid="${it.id}">
     <button class="check ${it.done ? 'on' : ''}" style="--c:${listColour(l)}" data-a="toggle" data-id="${it.id}" aria-label="Watched"></button>
     <div class="row-main w-main" data-a="openWatch" data-id="${it.id}">${thumb}
