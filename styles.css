@@ -1048,3 +1048,6 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .svc.own.big img { height: 26px; }
 .svc.own .svc-num { color: #1A1A1A; padding: 0 2px 0 4px; font-size: 13px; }
 .w-actions { grid-template-columns: 1fr 1fr auto auto; }
+.w-poster.crest { display: grid; place-items: center; background: #fff; padding: 6px; box-sizing: border-box; }
+.w-poster.crest img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.fx-crest { width: 26px; height: 32px; object-fit: contain; flex: none; background: #fff; border-radius: 6px; padding: 2px; box-sizing: content-box; }

@@ -1097,7 +1097,7 @@ function todayView() {
     <div class="tv-shop dash-shop">${toGet.length ? toGet.slice(0, 10).map((i) => `<span>${esc(i.text)}</span>`).join('') + (toGet.length > 10 ? `<span class="muted">+${toGet.length - 10}</span>` : '') : '<span class="muted">All done</span>'}</div></section>` : '';
   const bus = `<section class="dash-bus">${busBoard(false, true)}</section>`;
   const onToday = watchToday();
-  const tvCard = onToday.length ? `<section class="dash-card"><div class="dash-k" style="--c:${TYPES.watch.colour}">On today</div>${onToday.map((i) => { const l = getList(i.list_id); const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)); return `<button class="dash-task" data-a="openWatch" data-id="${i.id}"><span class="dash-time">${i.data?.time || ''}</span><span class="dash-tt">${esc(i.text)}</span><span class="w-svcs mini">${ch.slice(0, 2).map((w) => svcBadge(l, w)).join('') || '<span class="pill">TBC</span>'}</span></button>`; }).join('')}</section>` : '';
+  const tvCard = onToday.length ? `<section class="dash-card"><div class="dash-k" style="--c:${TYPES.watch.colour}">On today</div>${onToday.map((i) => { const l = getList(i.list_id); const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)); const cr = teamCrest(i); return `<button class="dash-task" data-a="openWatch" data-id="${i.id}">${cr ? `<img class="fx-crest" src="${cr}" alt="">` : ''}<span class="dash-time">${i.data?.time || ''}</span><span class="dash-tt">${esc(i.text)}</span><span class="w-svcs mini">${ch.slice(0, 2).map((w) => svcBadge(l, w)).join('') || '<span class="pill">TBC</span>'}</span></button>`; }).join('')}</section>` : '';
   const slp = S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
   const sleepCard = slp ? `<section class="dash-card"><div class="dash-k tap" style="--c:${TYPES.sleep.colour}" data-a="go" data-h="#/list/${slp.id}">Sleep ›</div>${sleepHero(slp, true)}</section>` : '';
   return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
@@ -1606,9 +1606,23 @@ const RATING_C = { U: '#2E9E44', PG: '#E8B100', '12A': '#F08A00', 12: '#F08A00',
 const FIX_PRESETS = [
   { n: 'Formula 1', q: 'Formula 1 World Championship — every Grand Prix race, sprint race, sprint qualifying and qualifying session', e: '🏎️' },
   { n: 'Hull City', q: 'Hull City AFC men’s first team — every fixture in all competitions', e: '⚽' },
+  { n: 'Nottingham Forest', q: 'Nottingham Forest men’s first team — every fixture in all competitions', e: '⚽' },
   { n: 'England men’s cricket', q: 'England men’s cricket team — every Test (one event per day), ODI and T20 international', e: '🏏' },
   { n: 'England rugby', q: 'England men’s rugby union team — every international match (Six Nations, Autumn Nations Series, tours, World Cup)', e: '🏉' },
 ];
+// Team crests for sport (in /logos/teams). First match wins; text is the title plus competition.
+const TEAM_CRESTS = [
+  { src: 'logos/teams/hull-city.png', re: /\bhull city\b|\bhull\b(?! fc| kr| kingston)/i },
+  { src: 'logos/teams/nottingham-forest.png', re: /nottingham forest|\bforest\b(?! green)/i },
+  { src: 'logos/teams/england-cricket.png', re: /england/i, also: /cricket|\btest\b|\bodi\b|\bt20|ashes|🏏/i },
+  { src: 'logos/teams/england-rugby.png', re: /england/i, also: /rugby|six nations|autumn nations|🏉/i },
+];
+function teamCrest(it) {
+  const d = it.data || {};
+  if (!['sport', 'event'].includes(d.kind)) return null;
+  const txt = `${it.text} ${d.comp || ''} ${d.emoji || ''}`;
+  return TEAM_CRESTS.find((c) => c.re.test(txt) && (!c.also || c.also.test(txt)))?.src || null;
+}
 const WATCH_LOGOS = (() => { try { return JSON.parse(localStorage.getItem('mcgaw-logos') || '{}'); } catch { return {}; } })();
 let logosAsked = false;
 function loadLogos() {
@@ -1665,7 +1679,8 @@ function watchRow(it, l) {
   const cd = d.cd && (S.data.countdowns || []).find((c) => c.id === d.cd);
   if (cd) meta.push(`<button class="pill purple" data-a="editCd" data-id="${cd.id}">⏱ ${esc(cdShort(cd))}</button>`);
   if (d.kind === 'sport' && !live.length) meta.push('<span class="pill">Channel TBC</span>');
-  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
+  const crest = !d.poster && teamCrest(it);
+  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
   return `<div class="row item wrow ${it.done ? 'done' : ''}" data-iid="${it.id}">
     <button class="check ${it.done ? 'on' : ''}" style="--c:${listColour(l)}" data-a="toggle" data-id="${it.id}" aria-label="Watched"></button>
     <div class="row-main w-main" data-a="openWatch" data-id="${it.id}">${thumb}
@@ -1801,7 +1816,8 @@ function fixturesSheet(s) {
       html += `<div class="section-label"><span>${s.events.length} found</span><button data-a="fixAll">${allOn ? 'None' : 'All'}</button></div><div class="group">`;
       for (const [i, e] of s.events.entries()) {
         const dup = existing.has(`${e.date}|${lc(e.title)}`);
-        html += `<button class="row fx-row ${dup ? 'dup' : ''}" data-a="fixSel" data-i="${i}" ${dup ? 'disabled' : ''}><span class="check ${s.sel[i] ? 'on' : ''}" style="--c:${listColour(l)}"></span>
+        const fc = teamCrest({ text: e.title, data: { kind: 'sport', comp: `${e.note || ''} ${FIX_PRESETS.find((x) => x.n === s.preset)?.n || s.custom || ''}` } });
+        html += `<button class="row fx-row ${dup ? 'dup' : ''}" data-a="fixSel" data-i="${i}" ${dup ? 'disabled' : ''}><span class="check ${s.sel[i] ? 'on' : ''}" style="--c:${listColour(l)}"></span>${fc ? `<img class="fx-crest" src="${fc}" alt="">` : ''}
           <div class="row-main"><div class="row-title">${esc(e.title)}</div>
           <div class="row-meta"><span class="pill">${fmtDay(parseYmd(e.date))}${e.time ? ' ' + e.time : ''}</span>${dup ? '<span>Already on the list</span>' : ''}${e.note ? `<span>${esc(e.note)}</span>` : ''}</div>
           <div class="w-svcs">${e.channels.length ? e.channels.map((c) => svcBadge(l, { name: c, how: 'tv' })).join('') : '<span class="pill">UK channel TBC</span>'}</div></div></button>`;
@@ -4920,7 +4936,7 @@ Object.assign(A, {
     S.sheets.pop(); renderSheets(true);
     const rows = pick.map((e, i) => newItem(l, e.title, {
       due: e.date, assignees: [...s.with], position: Date.now() / 1000 + i / 1000,
-      data: { kind: 'sport', time: e.time || null, where: e.channels.map((c) => ({ name: c, how: 'tv' })), highlights: e.highlights || [], comp: e.note || (p ? p.n : null), emoji: p?.e || null, checked: new Date().toISOString() },
+      data: { kind: 'sport', time: e.time || null, where: e.channels.map((c) => ({ name: c, how: 'tv' })), highlights: e.highlights || [], comp: [p?.n, e.note].filter(Boolean).join(' · ') || null, emoji: p?.e || null, checked: new Date().toISOString() },
     }));
     await ins('items', rows);
     toast(`Added ${rows.length} event${rows.length === 1 ? '' : 's'}`);
