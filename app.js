@@ -1619,7 +1619,15 @@ function weHave(l, name) {
   const n = lc(name);
   return haveList(l).some((h) => { const f = TV_FAMILIES.find((x) => x.n === h); return n.startsWith(lc(h)) || (f?.also || []).some((a) => lc(a) === n); });
 }
+// Channel logos the family has added (in /logos). Matched by exact name, or by prefix where "prefix" is set
+const OWN_LOGOS = [
+  { n: 'Sky Sports F1', src: 'logos/sky-sports-f1.png', wide: true },
+  { n: 'TNT Sports', src: 'logos/tnt-sports.png', prefix: true },
+];
+const ownLogo = (name) => { const n = lc(name); return OWN_LOGOS.find((o) => (o.prefix ? n.startsWith(lc(o.n)) : n === lc(o.n))); };
 function logoFor(w) {
+  const own = ownLogo(w.name);
+  if (own) return own.src;
   if (w.logo) return w.logo;
   const n = lc(w.name);
   const k = Object.keys(WATCH_LOGOS).find((x) => lc(x) === n) || (n.startsWith('sky sports') || n.startsWith('sky cinema') || n.startsWith('sky atlantic') ? null : Object.keys(WATCH_LOGOS).find((x) => n.startsWith(lc(x)) && x.length > 2));
@@ -1630,7 +1638,9 @@ function svcBadge(l, w, big = false) {
   const have = w.how === 'rent' || w.how === 'buy' ? false : weHave(l, w.name);
   const logo = logoFor(w);
   const tip = `${w.name}${w.how && w.how !== 'stream' && w.how !== 'tv' ? ` (${w.how})` : ''}${have ? ' — we have this' : ''}`;
-  return `<span class="svc ${have ? 'have' : ''} ${big ? 'big' : ''}" title="${esc(tip)}">${logo ? `<img src="${esc(logo)}" alt="${esc(w.name)}" loading="lazy">` : `<b>${esc(w.name)}</b>`}${have ? '<i>✓</i>' : ''}</span>`;
+  const own = ownLogo(w.name);
+  const num = own?.prefix ? w.name.slice(own.n.length).trim() : '';
+  return `<span class="svc ${have ? 'have' : ''} ${big ? 'big' : ''} ${own ? 'own' : ''} ${own?.wide ? 'wide' : ''}" title="${esc(tip)}">${logo ? `<img src="${esc(logo)}" alt="${esc(w.name)}" loading="lazy">${num ? `<b class="svc-num">${esc(num)}</b>` : ''}` : `<b>${esc(w.name)}</b>`}${have ? '<i>✓</i>' : ''}</span>`;
 }
 const ratingBadge = (r, size = '') => (r ? `<span class="cert ${size}" style="--c:${RATING_C[r] || '#8E8E93'}">${esc(r)}</span>` : '');
 const watchWhen = (it) => (it.due ? `${fmtDue(it.due)}${it.data?.time ? ' ' + it.data.time : ''}` : '');
@@ -1676,7 +1686,7 @@ function watchView(l) {
   const kchips = [['all', 'All'], ['film', '🎬 Films'], ['series', '📺 Series'], ['sport', '🏆 Sport & events']].map(([v, n]) => `<button class="chip ${kf === v ? 'on' : ''}" data-a="setUi" data-k="wk-${l.id}" data-v="${v}">${n}</button>`).join('');
   const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="all">Everyone’s</button>`, ...listMembers(l).map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
   let html = `<div class="w-actions">
-      <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add film or show</button>
+      <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Film or show</button>
       <button class="btn tinted" data-a="fixtures" data-id="${l.id}" style="--c:${listColour(l)}">🏆 Add fixtures</button>
       <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button></div>
     <div class="chips" style="margin:12px -16px 0">${kchips}</div>

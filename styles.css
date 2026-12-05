@@ -1042,3 +1042,8 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .w-actions .btn { padding: 11px 10px; white-space: nowrap; }
 .w-actions .btn.secondary { padding: 0 14px; }
 .w-actions .btn svg { flex: none; }
+/* Family-added channel logos: always on white so dark lettering shows in dark mode */
+.svc.own { background: #fff; padding: 0 5px; }
+.svc.own img { width: auto; height: 20px; border-radius: 0; object-fit: contain; }
+.svc.own.big img { height: 26px; }
+.svc.own .svc-num { color: #1A1A1A; padding: 0 2px 0 4px; font-size: 13px; }
