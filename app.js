@@ -1188,7 +1188,7 @@ function mineView() {
 function activityView() {
   const ns = S.data.notifications;
   const rows = ns.map((n) => `<div class="row tap" data-a="openNote" data-id="${n.id}">
-      ${avatar(n.actor, 34)}
+      ${n.kind === 'reminder' ? '<span class="av" style="--c:#1098AD;--s:34px">⏰</span>' : avatar(n.actor, 34)}
       <div class="row-main"><div class="row-title" style="font-size:15px;${n.read ? '' : 'font-weight:600'}">${esc(n.body)}</div><div class="row-sub">${timeAgo(n.created_at)}</div></div>
       ${n.read ? '' : '<span class="unread-dot"></span>'}</div>`).join('');
   return `<div class="nav"><span></span>${ns.some((n) => !n.read) ? '<button class="link-btn" data-a="readAll">Mark all read</button>' : ''}</div>
@@ -1598,6 +1598,9 @@ const TV_FAMILIES = [
 ];
 const DEFAULT_HAVE = ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sports', 'In cinemas'];
 const KIND = { film: { n: 'Film', e: '🎬' }, series: { n: 'Series', e: '📺' }, sport: { n: 'Sport', e: '🏆' }, event: { n: 'Event', e: '🎟️' } };
+const REMIND_OPTS = [[0, 'Off'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [1440, '1 day']];
+const remindLabel = (m) => (REMIND_OPTS.find(([v]) => v === m)?.[1] || `${m} min`);
+const myLead = (l) => { const v = l?.settings?.remind?.[S.me]; return v === undefined || v === null ? 30 : +v; };
 const RATINGS = ['U', 'PG', '12A', '12', '15', '18'];
 const RATING_C = { U: '#2E9E44', PG: '#E8B100', '12A': '#F08A00', 12: '#F08A00', 15: '#E5317E', 18: '#D7191C', R18: '#8B0000' };
 const FIX_PRESETS = [
@@ -1698,7 +1701,8 @@ function watchView(l) {
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Film or show</button>
       <button class="btn tinted" data-a="fixtures" data-id="${l.id}" style="--c:${listColour(l)}">🏆 Add fixtures</button>
-      <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button></div>
+      <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button>
+      <button class="btn secondary" data-a="remindSet" data-id="${l.id}" aria-label="My reminders">${myLead(l) ? '🔔' : '🔕'}</button></div>
     <div class="chips" style="margin:12px -16px 0">${kchips}</div>
     <div class="chips" style="margin:6px -16px 0">${pchips}</div>`;
   if (upcoming.length) {
@@ -1733,7 +1737,7 @@ function watchToday() {
 
 /* Watch sheet: add or edit a film, series, sport fixture or event */
 function blankWatch(l) { return { text: '', kind: 'film', date: '', time: '', rating: '', where: [], assignees: [S.me], notes: '', poster: null, year: '', tmdb: null, overview: '', link: null, comp: '', highlights: [] }; }
-function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '' }; }
+function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '', remind: d.remind?.[S.me] ?? undefined }; }
 function watchSheet(s) {
   const l = getList(s.listId), d = s.draft;
   const it = s.id ? getItem(s.id) : null;
@@ -1753,7 +1757,7 @@ function watchSheet(s) {
     <input class="big-input" id="w-title" value="${esc(d.text)}" placeholder="${sport ? 'e.g. Hull City v Leeds' : 'Title'}" data-input="watchField" data-f="text" autocomplete="off" style="margin-top:10px">
     <div class="group" style="margin-top:10px">
       <div class="field"><label>${sport ? 'Date' : 'Date (optional)'}</label><input type="date" value="${d.date}" data-change="watchDate"></div>
-      <div class="field"><label>Time</label><input type="time" value="${d.time}" data-input="watchField" data-f="time"></div>
+      <div class="field"><label>Time</label><input type="time" value="${d.time}" data-change="watchTime"></div>
       ${sport ? `<div class="field"><label>Competition</label><input value="${esc(d.comp)}" placeholder="e.g. Championship" data-input="watchField" data-f="comp"></div>` : ''}
     </div>`;
   if (d.date && !missing('countdowns')) {
@@ -1772,6 +1776,8 @@ function watchSheet(s) {
   const all = watchEveryone(l, d.assignees);
   html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="watchAll">${all ? 'Clear' : 'All family'}</button>` : ''}</div>
     <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="watchWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
+    ${d.time ? `<div class="section-label"><span>Remind me</span><span class="muted">${d.assignees.includes(S.me) ? '' : 'add yourself to Watch with'}</span></div>
+    <div class="past-chips"><button class="chip ${d.remind === undefined ? 'on' : ''}" data-a="watchRemind" data-v="">As usual (${myLead(l) ? remindLabel(myLead(l)) : 'off'})</button>${REMIND_OPTS.map(([v, n]) => `<button class="chip ${d.remind === v ? 'on' : ''}" data-a="watchRemind" data-v="${v}">${v ? n + ' before' : 'Off'}</button>`).join('')}</div>` : ''}
     <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
   if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · watched${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
   return html;
@@ -1924,6 +1930,9 @@ function sheetHtml(s) {
     case 'watch': return watchSheet(s);
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
+    case 'remindSet': { const l = getList(s.listId), cur = myLead(l); return head('My reminders', '<span></span>') + `<p class="hint" style="margin-top:0">A notification on your phone before anything you’re watching starts — sport, live events and anything with a time. This is just for you; everyone picks their own.</p>
+      <div class="group">${REMIND_OPTS.map(([v, n]) => `<div class="field tap" data-a="remindPick" data-v="${v}"><label>${v ? n + ' before' : 'No reminders'}</label><span style="flex:1"></span>${cur === v ? '<span style="color:var(--accent);font-weight:700">✓</span>' : ''}</div>`).join('')}</div>
+      <p class="hint">You can change it for a single programme when you open it. Reminders only go to the people in “Watch with”, and need notifications turned on for this app.</p>`; }
     case 'sleep': return sleepSheet(s);
     case 'essentials': return essentialsSheet(s);
     case 'install': return installSheet();
@@ -4787,12 +4796,16 @@ async function saveWatchDraft(s) {
   if (s.id) {
     const it = getItem(s.id);
     row.data = { ...(it.data || {}), ...row.data };
+    const rm = { ...(it.data?.remind || {}) };
+    if (d.remind === undefined) delete rm[S.me]; else rm[S.me] = d.remind;
+    row.data.remind = rm;
     await upd('items', { id: s.id }, row);
     // Moving the date or time moves its countdown too
     const cd = it.data?.cd && (S.data.countdowns || []).find((c) => c.id === it.data.cd);
     if (cd && row.due) { const t = new Date(`${row.due}T${row.data.time || hm(new Date(cd.target))}`).toISOString(); if (t !== cd.target) await upd('countdowns', { id: cd.id }, { target: t }); }
     return s.id;
   }
+  if (d.remind !== undefined) row.data.remind = { [S.me]: d.remind };
   const it = newItem(getList(s.listId), row.text, row);
   await ins('items', it);
   return it.id;
@@ -4913,6 +4926,13 @@ Object.assign(A, {
     toast(`Added ${rows.length} event${rows.length === 1 ? '' : 's'}`);
   },
   ourTv: (el) => openSheet({ kind: 'ourTv', listId: el.dataset.id }),
+  watchRemind: (el) => { topSheet().draft.remind = el.dataset.v === '' ? undefined : +el.dataset.v; renderSheets(true); },
+  remindSet: (el) => openSheet({ kind: 'remindSet', listId: el.dataset.id }),
+  remindPick: async (el) => {
+    const l = getList(topSheet().listId);
+    await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), remind: { ...(l.settings?.remind || {}), [S.me]: +el.dataset.v } } });
+    renderSheets(true); render();
+  },
   ourTvToggle: async (el) => {
     const l = getList(topSheet().listId), v = el.dataset.v;
     const have = haveList(l);
@@ -4982,7 +5002,7 @@ Object.assign(ENTER, {
   fixFind: () => A.fixFind(),
 });
 
-Object.assign(CHANGE, { watchDate: (el) => { topSheet().draft.date = el.value; renderSheets(true); } });
+Object.assign(CHANGE, { watchDate: (el) => { topSheet().draft.date = el.value; renderSheets(true); }, watchTime: (el) => { topSheet().draft.time = el.value; renderSheets(true); } });
 
 async function start() {
   try {

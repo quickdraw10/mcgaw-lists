@@ -167,3 +167,7 @@ Setup:
 
 ## Sleep log
 A private list: tap **Going to sleep** and **I'm awake** (also on the Today page). Shows last night, 7- and 30-night averages, a chart and a log you can edit. Needs `supabase/watch.sql` too.
+
+## Watchlist reminders
+A phone notification before anything with a time on the Watchlist starts, for each person in "Watch with". Everyone chooses their own: the 🔔 button on the Watchlist (off, 10/15/30 min, 1–2 hours or a day before; 30 minutes if not set), and "Remind me" on a single programme to change it just for that one.
+Setup: Supabase → SQL editor → run `supabase/watch-reminders.sql` (needs `watch.sql` first). It checks every 5 minutes using the database's built-in scheduler (pg_cron) and sends through the existing notification set-up.
