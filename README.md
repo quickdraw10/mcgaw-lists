@@ -153,3 +153,17 @@ Live departures from "Lady Bay, adj Primary School" (3300RU0481). Bus Open Data 
 3. Edge Functions → new function `bus` → paste `supabase/functions/bus/index.ts` → deploy (leave **Verify JWT on**).
 4. Edge Functions → Secrets → add `BODS_API_KEY`.
 5. In the app: Edit home screen → switch on **Bus times** and move it where you want. It's always on the Today page.
+
+## Watchlist
+Films, series, sport and live events, with who added it, who's watching (or "All family"), the UK age rating and where to watch in the UK. A ✓ shows on services we have (set them with the TV button). Anything with a date can become a countdown, and today's events show on the Today page.
+- Films & series search uses TMDB (free). Logos for streaming services come from TMDB too; sports channels show as name badges.
+- **Add fixtures** finds F1, Hull City, England cricket and rugby (or anything you type) with UK times and channels, using Claude with web search. "Check again" on an event re-checks the channel nearer the time.
+
+Setup:
+1. Supabase → SQL editor → run `supabase/watch.sql` (adds the Watchlist and Sleep log list types).
+2. Get a free TMDB key: themoviedb.org → sign up → Settings → API → request a key (personal use) → copy the **API Read Access Token**.
+3. Edge Functions → new function `watch` → paste `supabase/functions/watch/index.ts` → deploy (leave **Verify JWT on**).
+4. Edge Functions → Secrets → add `TMDB_TOKEN`. `ANTHROPIC_API_KEY` is already there from the Outlook set-up. Web search must be allowed for your key's organisation in the Claude Console.
+
+## Sleep log
+A private list: tap **Going to sleep** and **I'm awake** (also on the Today page). Shows last night, 7- and 30-night averages, a chart and a log you can edit. Needs `supabase/watch.sql` too.

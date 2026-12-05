@@ -35,6 +35,8 @@ const IC = {
   person: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6.3 7.5-6.3s6.7 2.3 7.5 6.3"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15ZM10 20.5a2.2 2.2 0 0 0 4 0"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  tv: '<rect x="3" y="5" width="18" height="12.5" rx="2.2"/><path d="M8.5 21h7M12 17.5V21"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>',
   house: '<path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1Z"/>',
   flag: '<path d="M5 21V4M5 4.5h11l-2 4 2 4H5"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5l1-12.5M9 7V4.5h6V7"/>',
@@ -70,8 +72,10 @@ const TYPES = {
   packing:   { name: 'Travel packing', icon: 'bag',   colour: '#FF9500', title: 'Travel packing', desc: 'A bag each, how many of each, and a countdown to departure.', sub: true },
   meals:     { name: 'Meal planner',    icon: 'meal',  colour: '#FF375F', title: 'Meal planner',  desc: 'This week’s meals and who’s home for them.', sub: false },
   notice:    { name: 'Notice board',    icon: 'pin',   colour: '#F5B800', title: 'Notice board',  desc: 'Family notes, pinned with “seen by”.', sub: false },
+  watch:     { name: 'Watchlist',       icon: 'tv',    colour: '#1098AD', title: 'Watchlist',     desc: 'Films, series and sport — UK age rating, channel and who’s watching.', sub: false },
+  sleep:     { name: 'Sleep log',       icon: 'moon',  colour: '#4C6EF5', title: 'My sleep',      desc: 'Start and stop when you sleep and wake — a log and a graph. Just for you.', sub: false },
 };
-const TYPE_ORDER = ['notice', 'meals', 'shopping', 'todo', 'work', 'christmas', 'packing'];
+const TYPE_ORDER = ['notice', 'meals', 'shopping', 'todo', 'work', 'christmas', 'packing', 'watch', 'sleep'];
 const BRIGHT = ['#0A84FF', '#5E5CE6', '#BF5AF2', '#FF375F', '#E0352B', '#FF9500', '#F5B800', '#30B05A', '#00A5A8', '#8E8E93'];
 const PASTEL = ['#A9CBEF', '#C5B6E8', '#E7B8E6', '#F5BCC9', '#F7C1A8', '#FBD9A6', '#F6E7A1', '#BFE3C4', '#A8DDD6', '#D6CFC7'];
 const COLOURS = [...BRIGHT, ...PASTEL];
@@ -327,6 +331,16 @@ class SupaStore {
     }
     return data;
   }
+  async watch(action, payload = {}) {
+    const { data, error } = await this.sb.functions.invoke('watch', { body: { action, ...payload } });
+    if (error) {
+      const st = error.context?.status || 0;
+      let j = null; try { j = await error.context.json(); } catch { /* */ }
+      if (st === 404 || j?.code === 'NOT_FOUND') throw new Error('One setup step first: add the “watch” function in Supabase');
+      throw new Error(j?.error || j?.message || (st === 546 ? 'That took too long — try a shorter time span' : 'Couldn’t reach the watchlist helper'));
+    }
+    return data;
+  }
   async outlook(action, payload = {}) {
     const { data, error } = await this.sb.functions.invoke('outlook', { body: { action, ...payload } });
     if (error) {
@@ -396,7 +410,7 @@ class DemoStore {
     }
     if (t === 'items' && list) {
       for (const m of row.assignees || []) {
-        if (op === 'insert' || !(old.assignees || []).includes(m)) this.notify(m, 'assigned', row.list_id, `${name} assigned you “${row.text.slice(0, 60)}” in ${list.title}`, row.id);
+        if (op === 'insert' || !(old.assignees || []).includes(m)) { if (list.type === 'sleep') continue; this.notify(m, 'assigned', row.list_id, list.type === 'watch' ? `${name} wants to watch “${row.text.slice(0, 60)}” with you` : `${name} assigned you “${row.text.slice(0, 60)}” in ${list.title}`, row.id); }
       }
     }
   }
@@ -433,6 +447,20 @@ class DemoStore {
   async insertIgnore(t, rows, key) { if (!this.db[t]) this.db[t] = []; const have = new Set(this.db[t].map((r) => r[key])); this.db[t].push(...rows.filter((r) => !have.has(r[key]))); this.persist(); }
   async todo() { throw new Error('Microsoft To Do sync works once the app is connected to Supabase'); }
   async outlook() { throw new Error('Outlook works once the app is connected to Supabase'); }
+  async watch(action, p = {}) {
+    // Demo: pretend answers so the screens can be tried out
+    await new Promise((r) => setTimeout(r, 400));
+    const dd = (n) => ymd(addDays(new Date(), n));
+    if (action === 'search') return { results: [{ id: 1, type: 'movie', title: p.q.replace(/^./, (c) => c.toUpperCase()), year: '2026', poster: null, overview: 'A demo result — in the real app this comes from TMDB.' }, { id: 2, type: 'tv', title: p.q + ' (the series)', year: '2025', poster: null, overview: 'Another demo result.' }] };
+    if (action === 'details') return { id: p.id, type: p.type, kind: p.type === 'tv' ? 'series' : 'film', title: p.type === 'tv' ? 'Demo series' : 'Demo film', year: '2026', poster: null, overview: 'In the real app the summary, UK age rating and where to watch come from TMDB.', rating: p.type === 'tv' ? '15' : '12A', where: [{ name: 'Netflix', how: 'stream' }, { name: 'Amazon Prime Video', how: 'rent' }], link: null };
+    if (action === 'providers') return { logos: {} };
+    if (action === 'fixtures') return { events: [
+      { title: 'Hull City v Derby County', date: dd(3), time: '15:00', channels: ['Sky Sports+'], highlights: ['Sky Sports YouTube'], note: 'Championship', tbc: false },
+      { title: 'Middlesbrough v Hull City', date: dd(7), time: '19:45', channels: ['Sky Sports Football', 'Sky Sports+'], highlights: [], note: 'Championship', tbc: false },
+      { title: 'Hull City v Sheffield Wednesday', date: dd(14), time: '12:30', channels: [], highlights: [], note: 'Championship · TV pick not announced yet', tbc: true }] };
+    if (action === 'channel') return { event: { title: p.title, date: p.date, time: '19:45', channels: ['Sky Sports Main Event'], highlights: ['ITV4'] } };
+    return {};
+  }
   async bus() {
     // Demo: a pretend board so you can see how it looks
     const t = (m) => new Date(Date.now() + m * 60000).toISOString();
@@ -456,6 +484,8 @@ function seedDemo() {
     L('l-work', 'work', 'Cloudbass', 'mike'),
     L('l-xmas', 'christmas', 'Christmas 2026', 'mike'),
     L('l-pack', 'packing', 'February half-term', 'louise'),
+    L('l-watch', 'watch', 'Watchlist', 'mike', { settings: { have: ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sports', 'Netflix', 'Amazon Prime Video', 'In cinemas'] } }),
+    L('l-sleep', 'sleep', 'My sleep', 'mike'),
   ];
   const access = [];
   const share = (list, ids, role = 'member') => ids.forEach((m) => access.push({ list_id: list, member: m, role, added_by: 'mike', added_at: new Date().toISOString() }));
@@ -464,6 +494,17 @@ function seedDemo() {
   share('l-todo', ['louise'], 'admin'); share('l-todo', ['esme', 'oscar']);
   share('l-xmas', ['louise'], 'admin'); share('l-xmas', ['oscar']);
   share('l-pack', ['mike', 'esme', 'oscar']);
+  share('l-watch', ['louise', 'esme', 'oscar']);
+  const W = (text, extra) => I('l-watch', text, extra);
+  const watchItems = [
+    W('Abu Dhabi Grand Prix — Race', { due: d(1), assignees: ['mike', 'oscar'], data: { kind: 'sport', time: '13:00', where: [{ name: 'Sky Sports F1', how: 'tv' }, { name: 'Sky Sports Main Event', how: 'tv' }], highlights: ['Channel 4'], comp: 'Formula 1', emoji: '🏎️' } }),
+    W('Hull City v Derby County', { due: d(3), assignees: ['mike'], data: { kind: 'sport', time: '15:00', where: [{ name: 'Sky Sports+', how: 'tv' }], comp: 'Championship', emoji: '⚽' } }),
+    W('England v South Africa', { due: d(8), assignees: ['mike', 'louise', 'esme', 'oscar'], created_by: 'louise', data: { kind: 'sport', time: '17:40', where: [], comp: 'Rugby', emoji: '🏉' } }),
+    W('Paddington in Peru', { assignees: ['mike', 'louise', 'esme', 'oscar'], created_by: 'esme', data: { kind: 'film', rating: 'PG', year: '2024', where: [{ name: 'Netflix', how: 'stream' }, { name: 'Sky Cinema', how: 'stream' }, { name: 'Amazon Prime Video', how: 'rent' }] } }),
+    W('The Traitors', { assignees: ['mike', 'louise'], created_by: 'louise', data: { kind: 'series', rating: '12', year: '2022', where: [{ name: 'BBC iPlayer', how: 'free' }] } }),
+    W('Gladiator II', { assignees: ['mike'], data: { kind: 'film', rating: '15', year: '2024', where: [{ name: 'Paramount+', how: 'stream' }, { name: 'Apple TV', how: 'rent' }] } }),
+  ];
+  const sleepItems = Array.from({ length: 24 }, (_, k) => { const n = k + 1, st = new Date(); st.setDate(st.getDate() - n); st.setHours(22 + (n % 3 === 0 ? 1 : 0), (n * 17) % 60, 0, 0); const en = new Date(st.getTime() + (6.2 + ((n * 37) % 23) / 10) * 3600e3); return I('l-sleep', 'Sleep', { done: true, done_at: en.toISOString(), data: { start: st.toISOString(), end: en.toISOString() } }); }).filter((_, k) => k !== 5);
   const fix = I('l-todo', 'Sort out the garage', { assignees: ['mike', 'oscar'], due: d(1), priority: 1 });
   const lego = I('l-xmas', 'Lego Technic set', { data: { for: 'oscar', price: 89.99 }, created_by: 'oscar' });
   const art = I('l-xmas', 'Art set & sketchbook', { data: { for: 'esme', price: 35 }, hidden_from: ['esme'] });
@@ -507,6 +548,7 @@ function seedDemo() {
     I('l-pack', 'Sun cream', { data: { bag: 'shared' }, done: true }),
     I('l-notice', 'Bin day is Tuesday', { notes: 'Green bin this week, black next week. Last one out on Monday night puts them out please!', data: { colour: '#30B05A', pinned: true, seen: ['mike', 'louise'] }, created_by: 'louise' }),
     I('l-notice', 'Swimming moved to Thursday', { notes: 'Esme’s lessons are 5:30pm on Thursdays from next week.', data: { colour: '#0A84FF', seen: ['louise'] }, created_by: 'louise' }),
+    ...watchItems, ...sleepItems,
     I('l-notice', 'Wi-Fi password', { notes: 'Guest network is McGaw-Guest — ask Dad for the password.', data: { colour: '#8E8E93', seen: [] }, created_by: 'mike' }),
   ];
   const meal_slots = [], meal_presence = [];
@@ -593,7 +635,7 @@ async function act(t, op, a, b) {
     if (DEMO) await reload();
   } catch (e) {
     console.error(e);
-    toast(e.message && e.message.length < 90 ? e.message : 'Couldn’t save that — check your connection');
+    toast(/lists_type_check/.test(e.message || '') ? 'One setup step first: run supabase/watch.sql in Supabase' : e.message && e.message.length < 90 ? e.message : 'Couldn’t save that — check your connection');
     await reload();
   }
 }
@@ -779,6 +821,15 @@ function listSubtitle(l) {
       return s && s.meal ? `Tonight: ${esc(s.meal)}` : 'Nothing planned tonight';
     }
     case 'notice': return `${items.filter((i) => !expired(i)).length} notes`;
+    case 'watch': {
+      const nx = open.filter((i) => i.due && i.due >= today()).sort((a, b) => (a.due + (a.data?.time || '')).localeCompare(b.due + (b.data?.time || '')))[0];
+      return `${open.length} to watch${nx ? ` · next: ${esc(nx.text)}, ${watchWhen(nx)}` : ''}`;
+    }
+    case 'sleep': {
+      const a = sleepActive(l); if (a) return `Asleep since ${hm(new Date(a.data.start))}`;
+      const last = [...sleepNights(l).entries()].sort((x, y) => y[0].localeCompare(x[0]))[0];
+      return last ? `${last[0] === ymd(addDays(new Date(), -1)) ? 'Last night' : fmtDay(parseYmd(last[0]))} ${dur(last[1])} · 7-night avg ${dur(sleepAvg(sleepNights(l), 7))}` : 'Tap to start logging';
+    }
   }
   return '';
 }
@@ -1045,11 +1096,15 @@ function todayView() {
   const shopCard = sl.length ? `<section class="dash-card tap" data-a="go" data-h="#/list/${sl[0].id}"><div class="dash-k" style="--c:${TYPES.shopping.colour}">Shopping · ${toGet.length} to get</div>
     <div class="tv-shop dash-shop">${toGet.length ? toGet.slice(0, 10).map((i) => `<span>${esc(i.text)}</span>`).join('') + (toGet.length > 10 ? `<span class="muted">+${toGet.length - 10}</span>` : '') : '<span class="muted">All done</span>'}</div></section>` : '';
   const bus = `<section class="dash-bus">${busBoard(false, true)}</section>`;
+  const onToday = watchToday();
+  const tvCard = onToday.length ? `<section class="dash-card"><div class="dash-k" style="--c:${TYPES.watch.colour}">On today</div>${onToday.map((i) => { const l = getList(i.list_id); const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)); return `<button class="dash-task" data-a="openWatch" data-id="${i.id}"><span class="dash-time">${i.data?.time || ''}</span><span class="dash-tt">${esc(i.text)}</span><span class="w-svcs mini">${ch.slice(0, 2).map((w) => svcBadge(l, w)).join('') || '<span class="pill">TBC</span>'}</span></button>`; }).join('')}</section>` : '';
+  const slp = S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
+  const sleepCard = slp ? `<section class="dash-card"><div class="dash-k tap" style="--c:${TYPES.sleep.colour}" data-a="go" data-h="#/list/${slp.id}">Sleep ›</div>${sleepHero(slp, true)}</section>` : '';
   return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
   <h1 class="large">Today</h1>
   <div class="dash">
-    <div class="dash-col">${wxCard()}${schoolRunCard()}</div>
-    <div class="dash-col">${bus}${dinner}${tasks}</div>
+    <div class="dash-col">${wxCard()}${schoolRunCard()}${sleepCard}</div>
+    <div class="dash-col">${bus}${tvCard}${dinner}${tasks}</div>
     <div class="dash-col">${cdCard}${noteCard}${shopCard}</div>
   </div>`;
 }
@@ -1097,7 +1152,7 @@ function homeEditSheet() {
 function myOpenTasks() {
   return S.data.items.filter((i) => {
     const l = getList(i.list_id);
-    return l && !i.done && (i.assignees || []).includes(S.me) && !['notice', 'meals'].includes(l.type);
+    return l && !i.done && (i.assignees || []).includes(S.me) && !['notice', 'meals', 'watch', 'sleep'].includes(l.type);
   });
 }
 function mineListView(items) {
@@ -1209,8 +1264,8 @@ function listView(id) {
         <button class="icon-btn" data-a="listMenu" data-id="${l.id}" aria-label="List options">${icon('more', 20, 2.6)}</button>
       </div></div>
     <div class="eyebrow" style="color:${isLight(listColour(l)) ? `color-mix(in srgb, ${listColour(l)} 55%, var(--label))` : listColour(l)}">${TYPES[l.type].name}${isOwner(l) ? '' : ' · ' + esc(memberName(l.owner)) + '’s list'}</div>
-    <h1 class="large">${esc(l.title)}</h1>${l.type === 'packing' ? '' : listCountdowns(l)}`;
-  const body = { shopping: shoppingView, todo: todoView, work: workView, christmas: christmasView, packing: packingView, meals: mealsView, notice: noticeView }[l.type](l);
+    <h1 class="large">${esc(l.title)}</h1>${['packing', 'sleep'].includes(l.type) ? '' : listCountdowns(l)}`;
+  const body = { shopping: shoppingView, todo: todoView, work: workView, christmas: christmasView, packing: packingView, meals: mealsView, notice: noticeView, watch: watchView, sleep: sleepView }[l.type](l);
   return `<div style="--c:${listColour(l)}">${head}${body}</div>`;
 }
 
@@ -1518,6 +1573,300 @@ function noticeView(l) {
     ${oldN ? `<button class="link-btn" data-a="toggleUi" data-k="old-${l.id}">${showOld ? 'Hide' : 'Show'} ${oldN} expired note${oldN === 1 ? '' : 's'}</button>` : ''}`;
 }
 
+/* ---------- Watchlist ---------- */
+// TV families we might have at home — prefix-matched against channel names ("Sky Sports" covers "Sky Sports F1")
+const TV_FAMILIES = [
+  { n: 'BBC', g: 'Free TV', also: ['BBC One', 'BBC Two', 'BBC Three', 'BBC Four', 'BBC iPlayer'] },
+  { n: 'ITV', g: 'Free TV', also: ['ITV1', 'ITV4', 'ITVX'] },
+  { n: 'Channel 4', g: 'Free TV', also: ['Channel 4', 'E4', 'More4'] },
+  { n: 'Channel 5', g: 'Free TV', also: ['Channel 5', 'My5', '5'] },
+  { n: 'YouTube', g: 'Free TV' },
+  { n: 'Sky Sports', g: 'Sport', also: ['Sky Sports Main Event', 'Sky Sports F1', 'Sky Sports Football', 'Sky Sports Premier League', 'Sky Sports Cricket', 'Sky Sports Action', 'Sky Sports Golf', 'Sky Sports Arena', 'Sky Sports+', 'Sky Sports Mix'] },
+  { n: 'TNT Sports', g: 'Sport', also: ['TNT Sports 1', 'TNT Sports 2', 'TNT Sports 3', 'TNT Sports 4'] },
+  { n: 'DAZN', g: 'Sport' },
+  { n: 'Premier Sports', g: 'Sport' },
+  { n: 'Sky Cinema', g: 'TV & films' },
+  { n: 'Sky Atlantic', g: 'TV & films' },
+  { n: 'Netflix', g: 'Streaming' },
+  { n: 'Amazon Prime Video', g: 'Streaming' },
+  { n: 'Disney+', g: 'Streaming' },
+  { n: 'Apple TV+', g: 'Streaming' },
+  { n: 'NOW', g: 'Streaming' },
+  { n: 'Paramount+', g: 'Streaming' },
+  { n: 'Discovery+', g: 'Streaming' },
+  { n: 'In cinemas', g: 'Out' },
+];
+const DEFAULT_HAVE = ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sports', 'In cinemas'];
+const KIND = { film: { n: 'Film', e: '🎬' }, series: { n: 'Series', e: '📺' }, sport: { n: 'Sport', e: '🏆' }, event: { n: 'Event', e: '🎟️' } };
+const RATINGS = ['U', 'PG', '12A', '12', '15', '18'];
+const RATING_C = { U: '#2E9E44', PG: '#E8B100', '12A': '#F08A00', 12: '#F08A00', 15: '#E5317E', 18: '#D7191C', R18: '#8B0000' };
+const FIX_PRESETS = [
+  { n: 'Formula 1', q: 'Formula 1 World Championship — every Grand Prix race, sprint race, sprint qualifying and qualifying session', e: '🏎️' },
+  { n: 'Hull City', q: 'Hull City AFC men’s first team — every fixture in all competitions', e: '⚽' },
+  { n: 'England men’s cricket', q: 'England men’s cricket team — every Test (one event per day), ODI and T20 international', e: '🏏' },
+  { n: 'England rugby', q: 'England men’s rugby union team — every international match (Six Nations, Autumn Nations Series, tours, World Cup)', e: '🏉' },
+];
+const WATCH_LOGOS = (() => { try { return JSON.parse(localStorage.getItem('mcgaw-logos') || '{}'); } catch { return {}; } })();
+let logosAsked = false;
+function loadLogos() {
+  if (logosAsked || DEMO) return; logosAsked = true;
+  if (Object.keys(WATCH_LOGOS).length && pref('logos-at') && Date.now() - +pref('logos-at') < 7 * 864e5) return;
+  store.watch('providers').then((r) => { Object.assign(WATCH_LOGOS, r.logos || {}); try { localStorage.setItem('mcgaw-logos', JSON.stringify(WATCH_LOGOS)); } catch { /* */ } setPref('logos-at', String(Date.now())); render(); }).catch(() => {});
+}
+const haveList = (l) => (l?.settings?.have || DEFAULT_HAVE);
+const lc = (s) => String(s || '').toLowerCase();
+function weHave(l, name) {
+  const n = lc(name);
+  return haveList(l).some((h) => { const f = TV_FAMILIES.find((x) => x.n === h); return n.startsWith(lc(h)) || (f?.also || []).some((a) => lc(a) === n); });
+}
+function logoFor(w) {
+  if (w.logo) return w.logo;
+  const n = lc(w.name);
+  const k = Object.keys(WATCH_LOGOS).find((x) => lc(x) === n) || (n.startsWith('sky sports') || n.startsWith('sky cinema') || n.startsWith('sky atlantic') ? null : Object.keys(WATCH_LOGOS).find((x) => n.startsWith(lc(x)) && x.length > 2));
+  return k ? WATCH_LOGOS[k] : null;
+}
+// A service as a logo (from TMDB) or a plain name badge
+function svcBadge(l, w, big = false) {
+  const have = w.how === 'rent' || w.how === 'buy' ? false : weHave(l, w.name);
+  const logo = logoFor(w);
+  const tip = `${w.name}${w.how && w.how !== 'stream' && w.how !== 'tv' ? ` (${w.how})` : ''}${have ? ' — we have this' : ''}`;
+  return `<span class="svc ${have ? 'have' : ''} ${big ? 'big' : ''}" title="${esc(tip)}">${logo ? `<img src="${esc(logo)}" alt="${esc(w.name)}" loading="lazy">` : `<b>${esc(w.name)}</b>`}${have ? '<i>✓</i>' : ''}</span>`;
+}
+const ratingBadge = (r, size = '') => (r ? `<span class="cert ${size}" style="--c:${RATING_C[r] || '#8E8E93'}">${esc(r)}</span>` : '');
+const watchWhen = (it) => (it.due ? `${fmtDue(it.due)}${it.data?.time ? ' ' + it.data.time : ''}` : '');
+const watchStart = (it) => (it.due ? new Date(`${it.due}T${it.data?.time || '00:00'}`) : null);
+const watchEveryone = (l, ids) => { const all = listMembers(l).map((m) => m.id); return all.length > 1 && all.every((m) => (ids || []).includes(m)); };
+function watchWho(l, it) {
+  const w = it.assignees || [];
+  const others = w.filter((m) => m !== it.created_by);
+  const withTxt = watchEveryone(l, w) ? '<span class="pill blue">All family</span>' : others.length ? avatarStack(others, 20) : '';
+  return `<span class="w-by">${avatar(it.created_by, 18)}<span>${esc(memberName(it.created_by))}</span></span>${withTxt ? `<span class="w-with"><span class="muted">with</span>${withTxt}</span>` : ''}`;
+}
+function watchRow(it, l) {
+  const d = it.data || {};
+  const k = KIND[d.kind] || KIND.film;
+  const live = (d.where || []).filter((w) => !['rent', 'buy'].includes(w.how));
+  const rent = (d.where || []).filter((w) => ['rent', 'buy'].includes(w.how));
+  const meta = [ratingBadge(d.rating), `<span>${k.n}${d.year ? ' · ' + esc(d.year) : ''}${d.comp ? ' · ' + esc(d.comp) : ''}</span>`];
+  if (it.due) meta.push(`<span class="pill ${it.due === today() ? 'orange' : ''}">${watchWhen(it)}</span>`);
+  const cd = d.cd && (S.data.countdowns || []).find((c) => c.id === d.cd);
+  if (cd) meta.push(`<button class="pill purple" data-a="editCd" data-id="${cd.id}">⏱ ${esc(cdShort(cd))}</button>`);
+  if (d.kind === 'sport' && !live.length) meta.push('<span class="pill">Channel TBC</span>');
+  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
+  return `<div class="row item wrow ${it.done ? 'done' : ''}" data-iid="${it.id}">
+    <button class="check ${it.done ? 'on' : ''}" style="--c:${listColour(l)}" data-a="toggle" data-id="${it.id}" aria-label="Watched"></button>
+    <div class="row-main w-main" data-a="openWatch" data-id="${it.id}">${thumb}
+      <div class="w-body"><div class="row-title">${esc(it.text)}</div>
+        <div class="row-meta">${meta.join('')}</div>
+        ${live.length ? `<div class="w-svcs">${live.slice(0, 6).map((w) => svcBadge(l, w)).join('')}${rent.length ? `<span class="w-rent">or rent</span>` : ''}</div>` : rent.length ? `<div class="w-svcs"><span class="w-rent">Rent/buy:</span>${rent.slice(0, 4).map((w) => svcBadge(l, w)).join('')}</div>` : ''}
+        <div class="w-who">${watchWho(l, it)}</div></div></div></div>`;
+}
+function watchView(l) {
+  loadLogos();
+  const kf = ui('wk-' + l.id, 'all'), pf = ui('wp-' + l.id, 'all');
+  const t = today();
+  let items = itemsOf(l.id).filter((i) => !i.parent_id);
+  if (kf !== 'all') items = items.filter((i) => (kf === 'sport' ? ['sport', 'event'] : [kf]).includes(i.data?.kind || 'film'));
+  if (pf !== 'all') items = items.filter((i) => (i.assignees || []).includes(pf) || i.created_by === pf);
+  const open = items.filter((i) => !i.done);
+  const upcoming = open.filter((i) => i.due && i.due >= t).sort((a, b) => (a.due + (a.data?.time || '')).localeCompare(b.due + (b.data?.time || '')));
+  const toWatch = open.filter((i) => !i.due || (i.due < t && ['film', 'series'].includes(i.data?.kind || 'film'))).sort((a, b) => b.position - a.position);
+  const gone = open.filter((i) => i.due && i.due < t && !['film', 'series'].includes(i.data?.kind || 'film'));
+  const watched = items.filter((i) => i.done).sort((a, b) => String(b.done_at || '').localeCompare(String(a.done_at || '')));
+  const kchips = [['all', 'All'], ['film', '🎬 Films'], ['series', '📺 Series'], ['sport', '🏆 Sport & events']].map(([v, n]) => `<button class="chip ${kf === v ? 'on' : ''}" data-a="setUi" data-k="wk-${l.id}" data-v="${v}">${n}</button>`).join('');
+  const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="all">Everyone’s</button>`, ...listMembers(l).map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
+  let html = `<div class="w-actions">
+      <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add film or show</button>
+      <button class="btn tinted" data-a="fixtures" data-id="${l.id}" style="--c:${listColour(l)}">🏆 Add fixtures</button>
+      <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button></div>
+    <div class="chips" style="margin:12px -16px 0">${kchips}</div>
+    ${listMembers(l).length > 1 ? `<div class="chips" style="margin:6px -16px 0">${pchips}</div>` : ''}`;
+  if (upcoming.length) {
+    html += '<div class="section-label"><span>Coming up</span></div>';
+    let day = '';
+    for (const it of upcoming) {
+      if (it.due !== day) { if (day) html += '</div>'; day = it.due; html += `<div class="w-day">${it.due === t ? 'Today' : fmtDue(it.due) === DAYS[parseYmd(it.due).getDay()] ? fmtDay(parseYmd(it.due)) : fmtDue(it.due)}</div><div class="group">`; }
+      html += watchRow(it, l);
+    }
+    html += '</div>';
+  }
+  if (toWatch.length) html += `<div class="section-label"><span>To watch</span><span class="muted">${toWatch.length}</span></div><div class="group">${toWatch.map((i) => watchRow(i, l)).join('')}</div>`;
+  if (!upcoming.length && !toWatch.length) html += `<div class="empty"><div class="big">${items.length ? 'All watched' : 'Nothing on the watchlist yet'}</div>Add a film or series — it fills in the age rating and where to watch it in the UK. Add fixtures for F1, football, cricket and rugby with the UK channel.</div>`;
+  if (gone.length) {
+    const show = ui('wgone-' + l.id, false);
+    html += `<button class="link-btn" data-a="toggleUi" data-k="wgone-${l.id}">${show ? 'Hide' : 'Show'} ${gone.length} past event${gone.length === 1 ? '' : 's'}</button>`;
+    if (show) html += `<div class="group">${gone.sort((a, b) => b.due.localeCompare(a.due)).map((i) => watchRow(i, l)).join('')}</div><button class="link-btn danger-link" data-a="clearPastEvents" data-id="${l.id}">Remove past events</button>`;
+  }
+  if (watched.length) {
+    const show = ui('wdone-' + l.id, false);
+    html += `<button class="link-btn" data-a="toggleUi" data-k="wdone-${l.id}">${show ? 'Hide' : 'Show'} ${watched.length} watched</button>`;
+    if (show) html += `<div class="group">${watched.map((i) => watchRow(i, l)).join('')}</div>`;
+  }
+  return html;
+}
+function watchToday() {
+  // Today's sport and live events across the watchlists
+  const t = today();
+  return S.data.items.filter((i) => getList(i.list_id)?.type === 'watch' && !i.done && i.due === t)
+    .sort((a, b) => (a.data?.time || '99').localeCompare(b.data?.time || '99'));
+}
+
+/* Watch sheet: add or edit a film, series, sport fixture or event */
+function blankWatch(l) { return { text: '', kind: 'film', date: '', time: '', rating: '', where: [], assignees: [S.me], notes: '', poster: null, year: '', tmdb: null, overview: '', link: null, comp: '', highlights: [] }; }
+function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '' }; }
+function watchSheet(s) {
+  const l = getList(s.listId), d = s.draft;
+  const it = s.id ? getItem(s.id) : null;
+  const canDel = it && (isAdmin(l) || it.created_by === S.me);
+  const sport = ['sport', 'event'].includes(d.kind);
+  let html = head(it ? (sport ? 'Event' : KIND[d.kind].n) : 'Add to watchlist', it ? (canDel ? '<button class="txt danger" data-a="deleteWatch">Delete</button>' : '<button class="txt" data-a="closeSheet">Cancel</button>') : undefined,
+    `<button class="txt r" data-a="saveWatch" ${d.text.trim() ? '' : 'disabled style="opacity:.4"'}>${it ? 'Save' : 'Add'}</button>`);
+  if (!it && !sport) {
+    html += `<div class="w-search"><input id="ws-q" class="big-input" placeholder="Search films & series…" value="${esc(s.q || '')}" data-input="watchQ" data-enter="watchSearch" enterkeyhint="search" autocomplete="off"><button class="btn tinted" style="--c:${listColour(l)}" data-a="watchSearch">${s.busy === 'search' ? '…' : 'Search'}</button></div>`;
+    if (s.err) html += `<p class="hint" style="color:var(--red)">${esc(s.err)}</p>`;
+    if (s.results?.length) html += `<div class="group w-results">${s.results.map((r) => `<button class="row w-res" data-a="watchPick" data-tid="${r.id}" data-type="${r.type}">${r.poster ? `<img class="w-poster" src="${esc(r.poster)}" alt="" loading="lazy">` : `<span class="w-poster ph" style="--c:${listColour(l)}">${r.type === 'tv' ? '📺' : '🎬'}</span>`}<div class="row-main"><div class="row-title">${esc(r.title)}${r.year ? ` <span class="muted">(${esc(r.year)})</span>` : ''}</div><div class="row-meta"><span>${r.type === 'tv' ? 'Series' : 'Film'}</span></div><div class="w-ov">${esc(r.overview)}</div></div></button>`).join('')}</div>`;
+    else if (s.results && !s.busy) html += '<p class="hint">Nothing found — type the details in yourself below.</p>';
+    if (s.busy === 'details') html += '<p class="hint">Getting the age rating and where to watch…</p>';
+  }
+  if (d.poster || d.overview) html += `<div class="w-hero">${d.poster ? `<img src="${esc(d.poster)}" alt="">` : ''}<div>${d.overview ? `<p>${esc(d.overview)}</p>` : ''}${d.link ? `<a class="link-btn" href="${esc(d.link)}" target="_blank" rel="noopener" style="padding:0">More on where to watch ›</a>` : ''}</div></div>`;
+  html += `<div class="seg" style="margin-top:12px">${Object.entries(KIND).map(([k, v]) => `<button class="${d.kind === k ? 'on' : ''}" data-a="watchKind" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
+    <input class="big-input" id="w-title" value="${esc(d.text)}" placeholder="${sport ? 'e.g. Hull City v Leeds' : 'Title'}" data-input="watchField" data-f="text" autocomplete="off" style="margin-top:10px">
+    <div class="group" style="margin-top:10px">
+      <div class="field"><label>${sport ? 'Date' : 'Date (optional)'}</label><input type="date" value="${d.date}" data-change="watchDate"></div>
+      <div class="field"><label>Time</label><input type="time" value="${d.time}" data-input="watchField" data-f="time"></div>
+      ${sport ? `<div class="field"><label>Competition</label><input value="${esc(d.comp)}" placeholder="e.g. Championship" data-input="watchField" data-f="comp"></div>` : ''}
+    </div>`;
+  if (d.date && !missing('countdowns')) {
+    const cd = it?.data?.cd && (S.data.countdowns || []).find((c) => c.id === it.data.cd);
+    html += cd ? `<div class="group" style="margin-top:10px"><div class="field tap" data-a="editCd" data-id="${cd.id}"><label>⏱ Countdown</label><span class="muted">${esc(cdShort(cd))} ›</span></div></div>`
+      : `<div class="group" style="margin-top:10px"><div class="field tap" data-a="watchCountdown"><label style="color:var(--accent)">${icon('cal', 16, 2.2)} Make a countdown</label><span class="muted">›</span></div></div>`;
+  }
+  if (!sport) html += `<div class="section-label"><span>UK age rating</span>${d.rating ? '' : '<span class="muted">not set</span>'}</div><div class="certs">${RATINGS.map((r) => `<button class="cert-btn ${d.rating === r ? 'on' : ''}" data-a="watchRating" data-v="${r}">${ratingBadge(r, 'lg')}</button>`).join('')}</div>`;
+  html += `<div class="section-label"><span>${sport ? 'UK channel' : 'Where to watch in the UK'}</span>${sport && it ? `<button data-a="watchRecheck">${s.busy === 'channel' ? 'Checking…' : 'Check again'}</button>` : ''}</div>
+    <div class="w-svcs edit">${d.where.map((w, i) => `<button class="svc-x" data-a="watchSvcDel" data-i="${i}">${svcBadge(l, w, true)}${w.how && !['stream', 'tv'].includes(w.how) ? `<small>${w.how}</small>` : ''}<span class="x">×</span></button>`).join('') || `<span class="muted" style="padding:6px 2px">${sport ? 'Not announced yet' : 'None added'}</span>`}</div>
+    ${d.highlights?.length ? `<p class="hint" style="margin-top:6px">Highlights: ${d.highlights.map(esc).join(', ')}</p>` : ''}
+    ${s.pick ? `<div class="svc-pick">${TV_FAMILIES.flatMap((f) => (f.also && sport ? f.also : [f.n])).filter((n, i, a) => a.indexOf(n) === i).map((n) => `<button class="chip" data-a="watchSvcAdd" data-v="${esc(n)}">${esc(n)}</button>`).join('')}
+      <div class="w-search" style="margin-top:8px"><input id="ws-svc" placeholder="Something else…" data-enter="watchSvcType" autocomplete="off"><button class="btn secondary" data-a="watchSvcType">Add</button></div></div>`
+      : `<button class="link-btn" data-a="watchSvcPick">+ Add ${sport ? 'a channel' : 'a service'}</button>`}`;
+  const people = listMembers(l);
+  const all = watchEveryone(l, d.assignees);
+  html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="watchAll">${all ? 'Clear' : 'All family'}</button>` : ''}</div>
+    <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="watchWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
+    <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
+  if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · watched${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
+  return html;
+}
+
+/* Fixtures sheet: find upcoming sport with UK channels */
+function fixturesSheet(s) {
+  const l = getList(s.listId);
+  const existing = new Set(itemsOf(l.id).map((i) => `${i.due}|${lc(i.text)}`));
+  let html = head('Add fixtures', undefined, s.events?.length ? `<button class="txt r" data-a="fixAdd" ${s.events.some((e, i) => s.sel[i]) ? '' : 'disabled style="opacity:.4"'}>Add ${s.events.filter((e, i) => s.sel[i]).length || ''}</button>` : '<span></span>');
+  html += `<div class="past-chips" style="margin-top:6px">${FIX_PRESETS.map((p) => `<button class="chip ${s.preset === p.n ? 'on' : ''}" data-a="fixPreset" data-v="${esc(p.n)}">${p.e} ${esc(p.n)}</button>`).join('')}</div>
+    <div class="w-search" style="margin-top:10px"><input id="fx-q" class="big-input" placeholder="Or anything — “Wimbledon finals”, “Nottingham Forest”" value="${esc(s.custom || '')}" data-input="fixQ" data-enter="fixFind" autocomplete="off"></div>
+    <div class="seg" style="margin-top:10px">${[[1, '1 month'], [3, '3 months'], [6, '6 months'], [12, '12 months']].map(([m, n]) => `<button class="${s.months === m ? 'on' : ''}" data-a="fixMonths" data-v="${m}">${n}</button>`).join('')}</div>
+    <button class="btn" style="margin-top:12px" data-a="fixFind" ${s.busy || !(s.preset || (s.custom || '').trim()) ? 'disabled' : ''}>${s.busy ? 'Searching the web for fixtures and UK channels…' : 'Find fixtures'}</button>`;
+  if (s.busy) html += '<p class="hint">This can take up to a minute — it checks the latest listings.</p>';
+  if (s.err) html += `<p class="hint" style="color:var(--red)">${esc(s.err)}</p>`;
+  if (s.events) {
+    if (!s.events.length) html += '<p class="hint">Couldn’t find any upcoming events for that. Try wording it differently.</p>';
+    else {
+      const allOn = s.events.every((e, i) => s.sel[i] || existing.has(`${e.date}|${lc(e.title)}`));
+      html += `<div class="section-label"><span>${s.events.length} found</span><button data-a="fixAll">${allOn ? 'None' : 'All'}</button></div><div class="group">`;
+      for (const [i, e] of s.events.entries()) {
+        const dup = existing.has(`${e.date}|${lc(e.title)}`);
+        html += `<button class="row fx-row ${dup ? 'dup' : ''}" data-a="fixSel" data-i="${i}" ${dup ? 'disabled' : ''}><span class="check ${s.sel[i] ? 'on' : ''}" style="--c:${listColour(l)}"></span>
+          <div class="row-main"><div class="row-title">${esc(e.title)}</div>
+          <div class="row-meta"><span class="pill">${fmtDay(parseYmd(e.date))}${e.time ? ' ' + e.time : ''}</span>${dup ? '<span>Already on the list</span>' : ''}${e.note ? `<span>${esc(e.note)}</span>` : ''}</div>
+          <div class="w-svcs">${e.channels.length ? e.channels.map((c) => svcBadge(l, { name: c, how: 'tv' })).join('') : '<span class="pill">UK channel TBC</span>'}</div></div></button>`;
+      }
+      html += '</div>';
+      const people = listMembers(l);
+      html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="fixWithAll">${watchEveryone(l, s.with) ? 'Just me' : 'All family'}</button>` : ''}</div>
+        <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${s.with.includes(m.id) ? 'on' : ''}" data-a="fixWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
+        <p class="hint">Channels come from the latest published listings. Football TV picks are often announced a few weeks ahead — open an event and tap “Check again” nearer the time.</p>`;
+    }
+  }
+  return html;
+}
+
+/* Our TV: what we can watch at home */
+function ourTvSheet(s) {
+  const l = getList(s.listId), have = haveList(l);
+  const groups = [...new Set(TV_FAMILIES.map((f) => f.g))];
+  return head('Our TV & streaming', '<span></span>') + `<p class="hint" style="margin-top:0">Tick what we can watch at home. Anything on the watchlist that’s on one of these gets a ✓.</p>
+    ${groups.map((g) => `<div class="section-label">${g}</div><div class="group">${TV_FAMILIES.filter((f) => f.g === g).map((f) => `<div class="field tap" data-a="ourTvToggle" data-v="${esc(f.n)}"><label>${logoFor({ name: f.n }) ? `<img class="svc-ico" src="${esc(logoFor({ name: f.n }))}" alt="">` : ''}${esc(f.n)}</label><span style="flex:1"></span><span class="switch ${have.includes(f.n) ? 'on' : ''}"></span></div>`).join('')}</div>`).join('')}
+    <p class="hint">Changes are shared with everyone on this watchlist.</p>`;
+}
+
+/* ---------- Sleep log (private) ---------- */
+const dur = (mins) => { mins = Math.max(0, Math.round(mins)); return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`; };
+const hm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const nightOf = (iso) => ymd(new Date(new Date(iso).getTime() - 12 * 3600e3)); // 01:00 Sat counts as Friday night
+function sleepEntries(l) { return itemsOf(l.id).filter((i) => i.data?.start).sort((a, b) => b.data.start.localeCompare(a.data.start)); }
+function sleepActive(l) { return sleepEntries(l).find((i) => !i.data.end) || null; }
+const sleepMins = (i) => (i.data.end ? (new Date(i.data.end) - new Date(i.data.start)) / 60000 : 0);
+function sleepNights(l) {
+  const m = new Map();
+  for (const e of sleepEntries(l)) { if (!e.data.end) continue; const k = nightOf(e.data.start); m.set(k, (m.get(k) || 0) + sleepMins(e)); }
+  return m; // night date → minutes
+}
+function sleepAvg(nights, days) {
+  const from = ymd(addDays(new Date(), -days));
+  const v = [...nights.entries()].filter(([k]) => k >= from).map(([, x]) => x);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+}
+function sleepChart(l, nights, days) {
+  const W = 340, H = 150, pad = 22, end = addDays(new Date(), -1);
+  const keys = Array.from({ length: days }, (_, i) => ymd(addDays(end, i - days + 1)));
+  const vals = keys.map((k) => (nights.get(k) || 0) / 60);
+  const max = Math.max(10, Math.ceil(Math.max(...vals)));
+  const bw = (W - pad) / days, avg = sleepAvg(nights, days) / 60;
+  const y = (h) => H - 18 - (h / max) * (H - 30);
+  const bars = vals.map((v, i) => v ? `<rect x="${pad + i * bw + bw * 0.15}" y="${y(v)}" width="${bw * 0.7}" height="${H - 18 - y(v)}" rx="${Math.min(4, bw * 0.25)}" class="sl-bar"><title>${fmtDay(parseYmd(keys[i]))} night: ${dur(v * 60)}</title></rect>` : '').join('');
+  const step = days <= 14 ? 1 : days <= 31 ? 7 : 14;
+  const labels = keys.map((k, i) => (i % step === (days - 1) % step ? `<text x="${pad + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${days <= 14 ? DAYS[parseYmd(k).getDay()][0] : parseYmd(k).getDate()}</text>` : '')).join('');
+  const grid = [0, 4, 8, max].filter((g, i, a) => a.indexOf(g) === i && g <= max).map((g) => `<line x1="${pad}" x2="${W}" y1="${y(g)}" y2="${y(g)}" class="sl-grid"/><text x="0" y="${y(g) + 4}" class="sl-ax">${g}h</text>`).join('');
+  return `<svg class="sl-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Hours slept each night">${grid}${bars}${avg ? `<line x1="${pad}" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" class="sl-avg"/>` : ''}${labels}</svg>
+    <div class="sl-legend"><span><i class="sl-key"></i>Hours asleep</span>${avg ? `<span><i class="sl-key avg"></i>Average ${dur(avg * 60)}</span>` : ''}</div>`;
+}
+function sleepHero(l, compact = false) {
+  const a = sleepActive(l);
+  const nights = sleepNights(l);
+  const last = [...nights.entries()].sort((x, y) => y[0].localeCompare(x[0]))[0];
+  if (a) return `<div class="sl-hero on ${compact ? 'compact' : ''}"><div><div class="sl-k">Asleep since ${hm(new Date(a.data.start))}</div><div class="sl-big" data-sleeptick="${esc(a.data.start)}">${dur((Date.now() - new Date(a.data.start)) / 60000)}</div></div><button class="btn sl-btn" data-a="sleepStop" data-id="${l.id}">☀️ I’m awake</button></div>`;
+  return `<div class="sl-hero ${compact ? 'compact' : ''}"><div><div class="sl-k">${last ? (last[0] === ymd(addDays(new Date(), -1)) ? 'Last night' : `${fmtDay(parseYmd(last[0]))} night`) : 'No sleep logged yet'}</div><div class="sl-big">${last ? dur(last[1]) : '—'}</div></div><button class="btn sl-btn" data-a="sleepStart" data-id="${l.id}">🌙 Going to sleep</button></div>`;
+}
+function sleepView(l) {
+  const range = +ui('slr-' + l.id, 14);
+  const nights = sleepNights(l);
+  const entries = sleepEntries(l);
+  let html = sleepHero(l);
+  html += `<div class="sl-stats"><div><span>7-night average</span><b>${sleepAvg(nights, 7) ? dur(sleepAvg(nights, 7)) : '—'}</b></div><div><span>30-night average</span><b>${sleepAvg(nights, 30) ? dur(sleepAvg(nights, 30)) : '—'}</b></div><div><span>Nights logged</span><b>${nights.size}</b></div></div>`;
+  html += `<div class="section-label"><span>Hours asleep</span></div><div class="seg">${[[14, '2 weeks'], [30, 'Month'], [90, '3 months']].map(([d, n]) => `<button class="${range === d ? 'on' : ''}" data-a="setUi" data-k="slr-${l.id}" data-v="${d}">${n}</button>`).join('')}</div>
+    <div class="group sl-card">${sleepChart(l, nights, range)}</div>`;
+  html += `<div class="section-label"><span>Log</span><button data-a="sleepAdd" data-id="${l.id}">+ Add a night</button></div>`;
+  const done = entries.filter((e) => e.data.end);
+  html += done.length ? `<div class="group">${done.slice(0, ui('slmore-' + l.id, false) ? 400 : 21).map((e) => { const s = new Date(e.data.start), en = new Date(e.data.end); return `<div class="row" data-a="sleepEdit" data-id="${e.id}"><span class="sl-moon">🌙</span><div class="row-main"><div class="row-title">${fmtDay(parseYmd(nightOf(e.data.start)))} night</div><div class="row-meta"><span>${hm(s)} – ${hm(en)}${ymd(en) !== ymd(s) ? '' : ' (same day)'}</span>${e.notes ? '<span>📝</span>' : ''}</div></div><b class="sl-dur">${dur(sleepMins(e))}</b></div>`; }).join('')}</div>${done.length > 21 && !ui('slmore-' + l.id, false) ? `<button class="link-btn" data-a="toggleUi" data-k="slmore-${l.id}">Show all ${done.length}</button>` : ''}`
+    : '<div class="empty"><div class="big">No nights logged yet</div>Tap “Going to sleep” when you turn in and “I’m awake” in the morning. Forgot? Add a night by hand.</div>';
+  html += '<p class="hint">Just a rough guide — only you can see this list.</p>';
+  return html;
+}
+const toLocalInput = (d) => `${ymd(d)}T${hm(d)}`;
+function sleepSheet(s) {
+  const d = s.draft;
+  const ok = d.start && d.end && new Date(d.end) > new Date(d.start);
+  const mins = ok ? (new Date(d.end) - new Date(d.start)) / 60000 : 0;
+  return head(s.id ? 'Edit night' : 'Add a night', s.id ? '<button class="txt danger" data-a="sleepDel">Delete</button>' : undefined, `<button class="txt r" data-a="sleepSave" ${ok ? '' : 'disabled style="opacity:.4"'}>Save</button>`) + `
+    <div class="group" style="margin-top:6px">
+      <div class="field"><label>Went to sleep</label><input type="datetime-local" value="${d.start}" data-input="sleepField" data-f="start"></div>
+      <div class="field"><label>Woke up</label><input type="datetime-local" value="${d.end}" data-input="sleepField" data-f="end"></div>
+    </div>
+    <div class="sl-preview">${ok ? dur(mins) : d.start && d.end ? 'Waking up must be after going to sleep' : ''}</div>
+    <div class="group"><textarea class="textarea" placeholder="Notes (optional)" data-input="sleepField" data-f="notes">${esc(d.notes || '')}</textarea></div>`;
+}
+setInterval(() => { document.querySelectorAll('[data-sleeptick]').forEach((el) => { el.textContent = dur((Date.now() - new Date(el.dataset.sleeptick)) / 60000); }); }, 20000);
+
 /* ============================================================
    Sheets
    ============================================================ */
@@ -1552,6 +1901,10 @@ function sheetHtml(s) {
     case 'item': return itemSheet(s);
     case 'meal': return mealSheet(s);
     case 'notice': return noticeSheet(s);
+    case 'watch': return watchSheet(s);
+    case 'fixtures': return fixturesSheet(s);
+    case 'ourTv': return ourTvSheet(s);
+    case 'sleep': return sleepSheet(s);
     case 'essentials': return essentialsSheet(s);
     case 'install': return installSheet();
     case 'password': return passwordSheet();
@@ -1583,9 +1936,9 @@ function newListSheet(s) {
     ${d.type === 'christmas' ? `<div class="past-chips" style="margin-top:10px">${GIFT_OCCASIONS().map((o) => `<button class="chip ${d.title === o ? 'on' : ''}" data-a="nlOccasion" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
     <div class="section-label">Colour</div>
     ${swatchHtml(d.colour, 'data-a="nlColour"')}
-    <div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
+    ${d.type === 'sleep' ? '<p class="hint">Your sleep log is private — only you can see it.</p>' : `<div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
     <div class="group" style="--indent:60px">${others.map((m) => shareRowHtml(m, d.share[m.id], 'nlShare')).join('')}</div>
-    <p class="hint">Only you can change who sees this list. Admins can rename it, change settings and tidy up anyone’s items. Everyone you add gets a notification.</p>`;
+    <p class="hint">Only you can change who sees this list. Admins can rename it, change settings and tidy up anyone’s items. Everyone you add gets a notification.</p>`}`;
 }
 function shareRowHtml(m, role, action, disabled = false) {
   const opt = (v, label) => `<button class="${(role || 'off') === v ? 'on' : ''}" ${disabled ? 'disabled' : `data-a="${action}" data-m="${m.id}" data-v="${v}"`}>${label}</button>`;
@@ -2284,7 +2637,8 @@ const A = {
     const d = topSheet().draft;
     if (!d.title.trim()) return;
     const id = uid();
-    const settings = d.type === 'meals' ? { slots: ['dinner'] } : {};
+    const settings = d.type === 'meals' ? { slots: ['dinner'] } : d.type === 'watch' ? { have: [...DEFAULT_HAVE] } : {};
+    if (d.type === 'sleep') d.share = {};
     S.sheets = [];
     await ins('lists', { id, type: d.type, title: d.title.trim(), colour: d.colour, owner: S.me, settings, created_at: new Date().toISOString() });
     const rows = Object.entries(d.share).map(([member, role]) => ({ list_id: id, member, role, added_by: S.me, added_at: new Date().toISOString() }));
@@ -4400,6 +4754,215 @@ function askNewPassword() {
   window.PW_RECOVERY = false;
   if (!S.sheets.some((x) => x.kind === 'password')) openSheet({ kind: 'password', recovery: true });
 }
+/* ---------- Watchlist & sleep actions ---------- */
+const watchRowFromDraft = (d) => ({
+  text: d.text.trim(), due: d.date || null, notes: d.notes.trim() || null, assignees: d.assignees,
+  data: { kind: d.kind, time: d.time || null, rating: ['sport', 'event'].includes(d.kind) ? null : d.rating || null, where: d.where, poster: d.poster, year: d.year || null, tmdb: d.tmdb, overview: d.overview || null, link: d.link, comp: d.comp || null, highlights: d.highlights || [], emoji: d.emoji || null },
+});
+async function saveWatchDraft(s) {
+  const d = s.draft;
+  if (!d.text.trim()) return null;
+  const row = watchRowFromDraft(d);
+  if (s.id) {
+    const it = getItem(s.id);
+    row.data = { ...(it.data || {}), ...row.data };
+    await upd('items', { id: s.id }, row);
+    // Moving the date or time moves its countdown too
+    const cd = it.data?.cd && (S.data.countdowns || []).find((c) => c.id === it.data.cd);
+    if (cd && row.due) { const t = new Date(`${row.due}T${row.data.time || hm(new Date(cd.target))}`).toISOString(); if (t !== cd.target) await upd('countdowns', { id: cd.id }, { target: t }); }
+    return s.id;
+  }
+  const it = newItem(getList(s.listId), row.text, row);
+  await ins('items', it);
+  return it.id;
+}
+async function addSleep(l, start, end, notes) {
+  const it = newItem(l, 'Sleep', { data: { start, end: end || null }, done: !!end, done_at: end || null, done_by: end ? S.me : null, notes: notes || null });
+  await ins('items', it);
+}
+Object.assign(A, {
+  openWatch: (el) => { const it = getItem(el.dataset.id); if (it) openSheet({ kind: 'watch', id: it.id, listId: it.list_id, draft: watchDraftFrom(it) }); },
+  newWatch: (el) => openSheet({ kind: 'watch', listId: el.dataset.id, draft: blankWatch(), focus: 'ws-q' }),
+  watchKind: (el) => { topSheet().draft.kind = el.dataset.v; renderSheets(true); },
+  watchRating: (el) => { const d = topSheet().draft; d.rating = d.rating === el.dataset.v ? '' : el.dataset.v; renderSheets(true); },
+  watchWith: (el) => { const d = topSheet().draft, m = el.dataset.m; d.assignees = d.assignees.includes(m) ? d.assignees.filter((x) => x !== m) : [...d.assignees, m]; renderSheets(true); },
+  watchAll: () => { const s = topSheet(), l = getList(s.listId); s.draft.assignees = watchEveryone(l, s.draft.assignees) ? [S.me] : listMembers(l).map((m) => m.id); renderSheets(true); },
+  watchSvcPick: () => { topSheet().pick = true; renderSheets(true); },
+  watchSvcAdd: (el) => { const s = topSheet(), n = el.dataset.v; if (!s.draft.where.some((w) => lc(w.name) === lc(n))) s.draft.where.push({ name: n, how: ['sport', 'event'].includes(s.draft.kind) ? 'tv' : 'stream' }); s.pick = false; renderSheets(true); },
+  watchSvcType: () => { const v = $('#ws-svc')?.value.trim(); if (v) A.watchSvcAdd({ dataset: { v } }); },
+  watchSvcDel: (el) => { topSheet().draft.where.splice(+el.dataset.i, 1); renderSheets(true); },
+  watchSearch: async () => {
+    const s = topSheet(); const q = ($('#ws-q')?.value || s.q || '').trim();
+    if (!q) return;
+    s.q = q; s.busy = 'search'; s.err = ''; renderSheets(true);
+    try { s.results = (await store.watch('search', { q })).results || []; } catch (e) { s.err = e.message; s.results = null; }
+    s.busy = null; if (topSheet() === s) renderSheets(true);
+    if (!s.draft.text) s.draft.text = q;
+  },
+  watchPick: async (el) => {
+    const s = topSheet();
+    s.busy = 'details'; s.results = null; renderSheets(true);
+    try {
+      const r = await store.watch('details', { id: +el.dataset.tid, type: el.dataset.type });
+      Object.assign(s.draft, { text: r.title, kind: r.kind, rating: r.rating || '', where: r.where || [], poster: r.poster, year: r.year, tmdb: { id: r.id, type: r.type }, overview: r.overview, link: r.link,
+        date: r.kind === 'film' && r.released && r.released > today() ? r.released : s.draft.date });
+      if (!r.where?.length) s.err = 'No UK streaming found for this yet — add where to watch yourself.';
+    } catch (e) { s.err = e.message; }
+    s.busy = null; if (topSheet() === s) renderSheets(true);
+  },
+  watchCountdown: async () => {
+    const s = topSheet(), d = s.draft;
+    if (!d.text.trim() || !d.date) return;
+    const id = await saveWatchDraft(s);
+    S.sheets.pop();
+    const it = getItem(id);
+    openSheet({ kind: 'countdown', itemId: id, focus: null, draft: { title: d.text.trim(), date: d.date, time: d.time || '19:00', colour: null, list_id: s.listId, members: [...d.assignees], kind: 'general', style: 'flip' } });
+    if (!it) toast('Saved');
+  },
+  watchRecheck: async () => {
+    const s = topSheet(), d = s.draft;
+    s.busy = 'channel'; renderSheets(true);
+    try {
+      const r = await store.watch('channel', { title: d.text, date: d.date });
+      const e = r.event;
+      if (e && e.channels.length) {
+        d.where = e.channels.map((c) => ({ name: c, how: 'tv' }));
+        d.highlights = e.highlights || [];
+        if (e.date) d.date = e.date;
+        if (e.time) d.time = e.time;
+        toast(`Showing on ${e.channels.join(', ')}`);
+      } else toast('Not announced yet — try again nearer the time');
+    } catch (e) { toast(e.message); }
+    s.busy = null; if (topSheet() === s) renderSheets(true);
+  },
+  saveWatch: async () => {
+    const s = topSheet();
+    if (!s.draft.text.trim()) return;
+    S.sheets.pop();
+    await saveWatchDraft(s);
+    renderSheets(true);
+    toast(s.id ? 'Saved' : 'Added to the watchlist');
+  },
+  deleteWatch: async () => {
+    const s = topSheet();
+    if (!await ask('Remove this from the watchlist?', 'Remove', true)) return;
+    S.sheets.pop(); renderSheets(true);
+    await del('items', { id: s.id });
+  },
+  clearPastEvents: async (el) => {
+    const l = getList(el.dataset.id);
+    const gone = itemsOf(l.id).filter((i) => !i.done && i.due && i.due < today() && !['film', 'series'].includes(i.data?.kind || 'film'));
+    if (!gone.length || !await ask(`Remove ${gone.length} past event${gone.length === 1 ? '' : 's'}?`, 'Remove', true)) return;
+    for (const i of gone) await del('items', { id: i.id });
+  },
+  fixtures: (el) => openSheet({ kind: 'fixtures', listId: el.dataset.id, months: 3, sel: {}, with: [S.me], preset: null, custom: '' }),
+  fixPreset: (el) => { const s = topSheet(); s.preset = s.preset === el.dataset.v ? null : el.dataset.v; s.custom = ''; s.events = null; s.months = el.dataset.v === 'Formula 1' ? 12 : s.months; renderSheets(true); },
+  fixMonths: (el) => { const s = topSheet(); s.months = +el.dataset.v; s.events = null; renderSheets(true); },
+  fixFind: async () => {
+    const s = topSheet();
+    const custom = ($('#fx-q')?.value || s.custom || '').trim();
+    if (custom) { s.custom = custom; s.preset = null; }
+    const p = FIX_PRESETS.find((x) => x.n === s.preset);
+    const query = p ? p.q : s.custom;
+    if (!query) return;
+    s.busy = true; s.err = ''; s.events = null; renderSheets(true);
+    try {
+      const r = await store.watch('fixtures', { query, months: s.months });
+      s.events = r.events || [];
+      const existing = new Set(itemsOf(s.listId).map((i) => `${i.due}|${lc(i.text)}`));
+      s.sel = {}; s.events.forEach((e, i) => { s.sel[i] = !existing.has(`${e.date}|${lc(e.title)}`); });
+    } catch (e) { s.err = e.message; }
+    s.busy = false; if (topSheet() === s) renderSheets(true);
+  },
+  fixSel: (el) => { const s = topSheet(), i = +el.dataset.i; s.sel[i] = !s.sel[i]; renderSheets(true); },
+  fixAll: () => { const s = topSheet(); const on = !s.events.every((e, i) => s.sel[i]); s.events.forEach((e, i) => { s.sel[i] = on; }); renderSheets(true); },
+  fixWith: (el) => { const s = topSheet(), m = el.dataset.m; s.with = s.with.includes(m) ? s.with.filter((x) => x !== m) : [...s.with, m]; renderSheets(true); },
+  fixWithAll: () => { const s = topSheet(), l = getList(s.listId); s.with = watchEveryone(l, s.with) ? [S.me] : listMembers(l).map((m) => m.id); renderSheets(true); },
+  fixAdd: async () => {
+    const s = topSheet(), l = getList(s.listId);
+    const p = FIX_PRESETS.find((x) => x.n === s.preset);
+    const pick = s.events.filter((e, i) => s.sel[i]);
+    if (!pick.length) return;
+    S.sheets.pop(); renderSheets(true);
+    const rows = pick.map((e, i) => newItem(l, e.title, {
+      due: e.date, assignees: [...s.with], position: Date.now() / 1000 + i / 1000,
+      data: { kind: 'sport', time: e.time || null, where: e.channels.map((c) => ({ name: c, how: 'tv' })), highlights: e.highlights || [], comp: e.note || (p ? p.n : null), emoji: p?.e || null, checked: new Date().toISOString() },
+    }));
+    await ins('items', rows);
+    toast(`Added ${rows.length} event${rows.length === 1 ? '' : 's'}`);
+  },
+  ourTv: (el) => openSheet({ kind: 'ourTv', listId: el.dataset.id }),
+  ourTvToggle: async (el) => {
+    const l = getList(topSheet().listId), v = el.dataset.v;
+    const have = haveList(l);
+    const next = have.includes(v) ? have.filter((x) => x !== v) : [...have, v];
+    await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), have: next } });
+    renderSheets(true);
+  },
+  sleepStart: async (el) => {
+    const l = getList(el.dataset.id);
+    if (sleepActive(l)) return;
+    if (navigator.vibrate) navigator.vibrate(8);
+    await addSleep(l, new Date().toISOString(), null);
+    toast('Sleep well 🌙');
+  },
+  sleepStop: async (el) => {
+    const l = getList(el.dataset.id), a = sleepActive(l);
+    if (!a) return;
+    const now = new Date();
+    const mins = (now - new Date(a.data.start)) / 60000;
+    if (mins > 16 * 60) { // probably forgot to stop it
+      openSheet({ kind: 'sleep', id: a.id, listId: l.id, draft: { start: toLocalInput(new Date(a.data.start)), end: toLocalInput(now), notes: a.notes || '' } });
+      return toast('That’s a long one — check the times');
+    }
+    if (mins < 2) { await del('items', { id: a.id }); return toast('Cancelled'); }
+    await upd('items', { id: a.id }, { data: { ...a.data, end: now.toISOString() }, done: true, done_at: now.toISOString(), done_by: S.me });
+    toast(`Morning! ${dur(mins)} asleep`);
+  },
+  sleepAdd: (el) => {
+    const y = addDays(new Date(), -1);
+    openSheet({ kind: 'sleep', listId: el.dataset.id, draft: { start: `${ymd(y)}T23:00`, end: `${today()}T07:00`, notes: '' } });
+  },
+  sleepEdit: (el) => {
+    const it = getItem(el.dataset.id); if (!it) return;
+    openSheet({ kind: 'sleep', id: it.id, listId: it.list_id, draft: { start: toLocalInput(new Date(it.data.start)), end: it.data.end ? toLocalInput(new Date(it.data.end)) : '', notes: it.notes || '' } });
+  },
+  sleepSave: async () => {
+    const s = topSheet(), d = s.draft;
+    const st = new Date(d.start), en = new Date(d.end);
+    if (!(en > st)) return;
+    S.sheets.pop(); renderSheets(true);
+    if (s.id) { const it = getItem(s.id); await upd('items', { id: s.id }, { data: { ...it.data, start: st.toISOString(), end: en.toISOString() }, done: true, done_at: en.toISOString(), notes: d.notes.trim() || null }); }
+    else await addSleep(getList(s.listId), st.toISOString(), en.toISOString(), d.notes.trim());
+    toast('Saved');
+  },
+  sleepDel: async () => {
+    const s = topSheet();
+    if (!await ask('Delete this night?', 'Delete', true)) return;
+    S.sheets.pop(); renderSheets(true);
+    await del('items', { id: s.id });
+  },
+});
+Object.assign(INPUT, {
+  watchQ: (el) => { topSheet().q = el.value; },
+  watchField: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; const b = $('[data-a="saveWatch"]'); if (b) { b.disabled = !d.text.trim(); b.style.opacity = d.text.trim() ? 1 : 0.4; } },
+  fixQ: (el) => { const s = topSheet(); s.custom = el.value; if (el.value.trim() && s.preset) { s.preset = null; document.querySelectorAll('[data-a="fixPreset"]').forEach((b) => b.classList.remove('on')); } const b = $('[data-a="fixFind"]'); if (b) b.disabled = !el.value.trim() && !s.preset; },
+  sleepField: (el) => {
+    const s = topSheet(), d = s.draft; d[el.dataset.f] = el.value;
+    if (el.dataset.f === 'notes') return;
+    const ok = d.start && d.end && new Date(d.end) > new Date(d.start);
+    const p = $('.sl-preview'); if (p) p.textContent = ok ? dur((new Date(d.end) - new Date(d.start)) / 60000) : d.start && d.end ? 'Waking up must be after going to sleep' : '';
+    const b = $('[data-a="sleepSave"]'); if (b) { b.disabled = !ok; b.style.opacity = ok ? 1 : 0.4; }
+  },
+});
+Object.assign(ENTER, {
+  watchSearch: () => A.watchSearch(),
+  watchSvcType: () => A.watchSvcType(),
+  fixFind: () => A.fixFind(),
+});
+
+Object.assign(CHANGE, { watchDate: (el) => { topSheet().draft.date = el.value; renderSheets(true); } });
+
 async function start() {
   try {
     const sess = await store.session();
