@@ -1645,7 +1645,7 @@ function svcBadge(l, w, big = false) {
 const ratingBadge = (r, size = '') => (r ? `<span class="cert ${size}" style="--c:${RATING_C[r] || '#8E8E93'}">${esc(r)}</span>` : '');
 const watchWhen = (it) => (it.due ? `${fmtDue(it.due)}${it.data?.time ? ' ' + it.data.time : ''}` : '');
 const watchStart = (it) => (it.due ? new Date(`${it.due}T${it.data?.time || '00:00'}`) : null);
-const watchEveryone = (l, ids) => { const all = listMembers(l).map((m) => m.id); return all.length > 1 && all.every((m) => (ids || []).includes(m)); };
+const watchEveryone = (l, ids) => { const all = membersSorted().map((m) => m.id); return all.length > 1 && all.every((m) => (ids || []).includes(m)); };
 function watchWho(l, it) {
   const w = it.assignees || [];
   const others = w.filter((m) => m !== it.created_by);
@@ -1671,8 +1671,18 @@ function watchRow(it, l) {
         ${live.length ? `<div class="w-svcs">${live.slice(0, 6).map((w) => svcBadge(l, w)).join('')}${rent.length ? `<span class="w-rent">or rent</span>` : ''}</div>` : rent.length ? `<div class="w-svcs"><span class="w-rent">Rent/buy:</span>${rent.slice(0, 4).map((w) => svcBadge(l, w)).join('')}</div>` : ''}
         <div class="w-who">${watchWho(l, it)}</div></div></div></div>`;
 }
+// The watchlist belongs to the whole family: make sure everyone can see and edit it
+const famShared = new Set();
+async function shareWithFamily(l) {
+  if (famShared.has(l.id) || l.owner !== S.me) return;
+  famShared.add(l.id);
+  const rows = membersSorted().filter((m) => m.id !== l.owner && !accessOf(l.id).some((a) => a.member === m.id))
+    .map((m) => ({ list_id: l.id, member: m.id, role: 'admin', added_by: S.me, added_at: new Date().toISOString() }));
+  if (rows.length) { try { await ins('list_access', rows); } catch { famShared.delete(l.id); } }
+}
 function watchView(l) {
   loadLogos();
+  setTimeout(() => shareWithFamily(l), 0);
   const kf = ui('wk-' + l.id, 'all'), pf = ui('wp-' + l.id, 'all');
   const t = today();
   let items = itemsOf(l.id).filter((i) => !i.parent_id);
@@ -1684,13 +1694,13 @@ function watchView(l) {
   const gone = open.filter((i) => i.due && i.due < t && !['film', 'series'].includes(i.data?.kind || 'film'));
   const watched = items.filter((i) => i.done).sort((a, b) => String(b.done_at || '').localeCompare(String(a.done_at || '')));
   const kchips = [['all', 'All'], ['film', '🎬 Films'], ['series', '📺 Series'], ['sport', '🏆 Sport & events']].map(([v, n]) => `<button class="chip ${kf === v ? 'on' : ''}" data-a="setUi" data-k="wk-${l.id}" data-v="${v}">${n}</button>`).join('');
-  const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="all">Everyone’s</button>`, ...listMembers(l).map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
+  const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="all">Everyone’s</button>`, ...membersSorted().map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Film or show</button>
       <button class="btn tinted" data-a="fixtures" data-id="${l.id}" style="--c:${listColour(l)}">🏆 Add fixtures</button>
       <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button></div>
     <div class="chips" style="margin:12px -16px 0">${kchips}</div>
-    ${listMembers(l).length > 1 ? `<div class="chips" style="margin:6px -16px 0">${pchips}</div>` : ''}`;
+    <div class="chips" style="margin:6px -16px 0">${pchips}</div>`;
   if (upcoming.length) {
     html += '<div class="section-label"><span>Coming up</span></div>';
     let day = '';
@@ -1758,7 +1768,7 @@ function watchSheet(s) {
     ${s.pick ? `<div class="svc-pick">${TV_FAMILIES.flatMap((f) => (f.also && sport ? f.also : [f.n])).filter((n, i, a) => a.indexOf(n) === i).map((n) => `<button class="chip" data-a="watchSvcAdd" data-v="${esc(n)}">${esc(n)}</button>`).join('')}
       <div class="w-search" style="margin-top:8px"><input id="ws-svc" placeholder="Something else…" data-enter="watchSvcType" autocomplete="off"><button class="btn secondary" data-a="watchSvcType">Add</button></div></div>`
       : `<button class="link-btn" data-a="watchSvcPick">+ Add ${sport ? 'a channel' : 'a service'}</button>`}`;
-  const people = listMembers(l);
+  const people = membersSorted();
   const all = watchEveryone(l, d.assignees);
   html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="watchAll">${all ? 'Clear' : 'All family'}</button>` : ''}</div>
     <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="watchWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
@@ -1791,7 +1801,7 @@ function fixturesSheet(s) {
           <div class="w-svcs">${e.channels.length ? e.channels.map((c) => svcBadge(l, { name: c, how: 'tv' })).join('') : '<span class="pill">UK channel TBC</span>'}</div></div></button>`;
       }
       html += '</div>';
-      const people = listMembers(l);
+      const people = membersSorted();
       html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="fixWithAll">${watchEveryone(l, s.with) ? 'Just me' : 'All family'}</button>` : ''}</div>
         <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${s.with.includes(m.id) ? 'on' : ''}" data-a="fixWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
         <p class="hint">Channels come from the latest published listings. Football TV picks are often announced a few weeks ahead — open an event and tap “Check again” nearer the time.</p>`;
@@ -1946,7 +1956,7 @@ function newListSheet(s) {
     ${d.type === 'christmas' ? `<div class="past-chips" style="margin-top:10px">${GIFT_OCCASIONS().map((o) => `<button class="chip ${d.title === o ? 'on' : ''}" data-a="nlOccasion" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
     <div class="section-label">Colour</div>
     ${swatchHtml(d.colour, 'data-a="nlColour"')}
-    ${d.type === 'sleep' ? '<p class="hint">Your sleep log is private — only you can see it.</p>' : `<div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
+    ${d.type === 'sleep' ? '<p class="hint">Your sleep log is private — only you can see it.</p>' : d.type === 'watch' ? '<p class="hint">The watchlist is shared with the whole family — everyone can add to it and filter it for themselves.</p>' : `<div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
     <div class="group" style="--indent:60px">${others.map((m) => shareRowHtml(m, d.share[m.id], 'nlShare')).join('')}</div>
     <p class="hint">Only you can change who sees this list. Admins can rename it, change settings and tidy up anyone’s items. Everyone you add gets a notification.</p>`}`;
 }
@@ -2649,6 +2659,7 @@ const A = {
     const id = uid();
     const settings = d.type === 'meals' ? { slots: ['dinner'] } : d.type === 'watch' ? { have: [...DEFAULT_HAVE] } : {};
     if (d.type === 'sleep') d.share = {};
+    if (d.type === 'watch') d.share = Object.fromEntries(membersSorted().filter((m) => m.id !== S.me).map((m) => [m.id, 'admin']));
     S.sheets = [];
     await ins('lists', { id, type: d.type, title: d.title.trim(), colour: d.colour, owner: S.me, settings, created_at: new Date().toISOString() });
     const rows = Object.entries(d.share).map(([member, role]) => ({ list_id: id, member, role, added_by: S.me, added_at: new Date().toISOString() }));
@@ -4796,7 +4807,7 @@ Object.assign(A, {
   watchKind: (el) => { topSheet().draft.kind = el.dataset.v; renderSheets(true); },
   watchRating: (el) => { const d = topSheet().draft; d.rating = d.rating === el.dataset.v ? '' : el.dataset.v; renderSheets(true); },
   watchWith: (el) => { const d = topSheet().draft, m = el.dataset.m; d.assignees = d.assignees.includes(m) ? d.assignees.filter((x) => x !== m) : [...d.assignees, m]; renderSheets(true); },
-  watchAll: () => { const s = topSheet(), l = getList(s.listId); s.draft.assignees = watchEveryone(l, s.draft.assignees) ? [S.me] : listMembers(l).map((m) => m.id); renderSheets(true); },
+  watchAll: () => { const s = topSheet(), l = getList(s.listId); s.draft.assignees = watchEveryone(l, s.draft.assignees) ? [S.me] : membersSorted().map((m) => m.id); renderSheets(true); },
   watchSvcPick: () => { topSheet().pick = true; renderSheets(true); },
   watchSvcAdd: (el) => { const s = topSheet(), n = el.dataset.v; if (!s.draft.where.some((w) => lc(w.name) === lc(n))) s.draft.where.push({ name: n, how: ['sport', 'event'].includes(s.draft.kind) ? 'tv' : 'stream' }); s.pick = false; renderSheets(true); },
   watchSvcType: () => { const v = $('#ws-svc')?.value.trim(); if (v) A.watchSvcAdd({ dataset: { v } }); },
@@ -4887,7 +4898,7 @@ Object.assign(A, {
   fixSel: (el) => { const s = topSheet(), i = +el.dataset.i; s.sel[i] = !s.sel[i]; renderSheets(true); },
   fixAll: () => { const s = topSheet(); const on = !s.events.every((e, i) => s.sel[i]); s.events.forEach((e, i) => { s.sel[i] = on; }); renderSheets(true); },
   fixWith: (el) => { const s = topSheet(), m = el.dataset.m; s.with = s.with.includes(m) ? s.with.filter((x) => x !== m) : [...s.with, m]; renderSheets(true); },
-  fixWithAll: () => { const s = topSheet(), l = getList(s.listId); s.with = watchEveryone(l, s.with) ? [S.me] : listMembers(l).map((m) => m.id); renderSheets(true); },
+  fixWithAll: () => { const s = topSheet(), l = getList(s.listId); s.with = watchEveryone(l, s.with) ? [S.me] : membersSorted().map((m) => m.id); renderSheets(true); },
   fixAdd: async () => {
     const s = topSheet(), l = getList(s.listId);
     const p = FIX_PRESETS.find((x) => x.n === s.preset);
