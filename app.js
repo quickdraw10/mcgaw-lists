@@ -1100,13 +1100,49 @@ function todayView() {
   const tvCard = onToday.length ? `<section class="dash-card"><div class="dash-k" style="--c:${TYPES.watch.colour}">On today</div>${onToday.map((i) => { const l = getList(i.list_id); const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)); const cr = teamCrest(i); return `<button class="dash-task" data-a="openWatch" data-id="${i.id}">${cr ? `<img class="fx-crest" src="${cr}" alt="">` : ''}<span class="dash-time">${i.data?.time || ''}</span><span class="dash-tt">${esc(i.text)}</span><span class="w-svcs mini">${ch.slice(0, 2).map((w) => svcBadge(l, w)).join('') || '<span class="pill">TBC</span>'}</span></button>`; }).join('')}</section>` : '';
   const slp = S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
   const sleepCard = slp ? `<section class="dash-card"><div class="dash-k tap" style="--c:${TYPES.sleep.colour}" data-a="go" data-h="#/list/${slp.id}">Sleep ›</div>${sleepHero(slp, true)}</section>` : '';
+  const cards = { weather: wxCard(), school: schoolRunCard(), sleep: sleepCard, bus, tv: tvCard, dinner, tasks, countdowns: cdCard, notices: noteCard, shopping: shopCard };
+  const lay = todayLayout();
+  const out = lay.order.filter((id) => !lay.hidden.includes(id) && cards[id]).map((id) => `<div class="dash-item">${cards[id]}</div>`).join('');
   return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
   <h1 class="large">Today</h1>
-  <div class="dash">
-    <div class="dash-col">${wxCard()}${schoolRunCard()}${sleepCard}</div>
-    <div class="dash-col">${bus}${tvCard}${dinner}${tasks}</div>
-    <div class="dash-col">${cdCard}${noteCard}${shopCard}</div>
-  </div>`;
+  <div class="dash dash-flow">${out}</div>
+  <button class="link-btn home-edit" data-a="editToday">${icon('grip', 16, 2.4)} Edit Today page</button>`;
+}
+/* Today page layout (saved on this device, like the home screen) */
+const TODAY_BLOCKS = [
+  { id: 'weather', name: 'Weather', desc: 'Now, next 12 hours and 6 days', ic: 'sun', c: '#1AA3D9' },
+  { id: 'school', name: 'School run', desc: 'Weather at drop-off and pick-up', ic: 'sun', c: '#FF9500' },
+  { id: 'sleep', name: 'Sleep', desc: 'Start and stop your sleep log', ic: 'moon', c: '#4C6EF5', show: () => S.data.lists.some((x) => x.type === 'sleep' && x.owner === S.me) },
+  { id: 'bus', name: 'Bus times', desc: 'Green 11 from Lady Bay', ic: 'bus', c: '#00A651' },
+  { id: 'tv', name: 'On today', desc: 'Sport and shows from the watchlist (only when something’s on)', ic: 'tv', c: '#1098AD' },
+  { id: 'dinner', name: 'Dinner tonight', desc: 'Meal, cook and who’s home', ic: TYPES.meals.icon, c: '#FF375F' },
+  { id: 'tasks', name: 'Due for you', desc: 'Your tasks due today or overdue', ic: 'check', c: '#0A84FF' },
+  { id: 'countdowns', name: 'Coming up', desc: 'The next three countdowns', ic: 'cal', c: '#5E5CE6' },
+  { id: 'notices', name: 'Notice board', desc: 'Latest notes', ic: 'pin', c: '#F5B800' },
+  { id: 'shopping', name: 'Shopping', desc: 'What’s still to get', ic: 'bag', c: '#30B05A' },
+];
+function todayLayout() {
+  let o = null;
+  try { o = JSON.parse(pref('today', 'null')); } catch { o = null; }
+  o = o || {};
+  const ids = TODAY_BLOCKS.map((b) => b.id);
+  const order = (o.order || []).filter((id) => ids.includes(id));
+  ids.forEach((id, i) => { if (!order.includes(id)) order.splice(Math.min(i, order.length), 0, id); });
+  return { order, hidden: (o.hidden || []).filter((id) => ids.includes(id)) };
+}
+function saveTodayLayout(lay) { setPref('today', JSON.stringify(lay)); render(); renderSheets(true); }
+function saveTodayOrder(ids) { const lay = todayLayout(); lay.order = [...ids, ...lay.order.filter((id) => !ids.includes(id))]; saveTodayLayout(lay); }
+function todayEditSheet() {
+  const lay = todayLayout();
+  const byId = Object.fromEntries(TODAY_BLOCKS.filter((b) => !b.show || b.show()).map((b) => [b.id, b]));
+  const rows = lay.order.filter((id) => byId[id]).map((id) => {
+    const b = byId[id], on = !lay.hidden.includes(id);
+    const ic = IC[b.ic] ? icon(b.ic, 16) : '';
+    return `<div class="row home-row ${on ? '' : 'off'}" data-iid="${id}" style="--indent:58px"><span class="grip-ic">${icon('grip', 18, 2.4)}</span><span class="tile-icon sm" style="--c:${b.c}">${ic}</span><div class="row-main" style="cursor:grab"><div class="row-title">${esc(b.name)}</div><div class="row-sub">${esc(b.desc)}</div></div><span class="switch ${on ? 'on' : ''}" data-a="todayToggle" data-id="${id}" role="switch" aria-checked="${on}"></span></div>`;
+  }).join('');
+  return head('Today page', '<button class="txt" data-a="todayReset">Reset</button>') + `
+    <p class="hint" style="margin:0 4px 12px">Press and hold a row to move it. Switch off anything you don’t want. This only changes this device, so everyone can set it up their own way.</p>
+    <div class="group" data-reorder="today">${rows}</div>`;
 }
 
 /* ---------- Home layout (saved on this iPhone) ---------- */
@@ -1965,6 +2001,7 @@ function sheetHtml(s) {
     case 'outlook': return outlookSheet(s);
     case 'countdown': return countdownSheet(s);
     case 'homeEdit': return homeEditSheet();
+    case 'todayEdit': return todayEditSheet();
     case 'bEntry': return budgetEntrySheet(s);
     case 'bPot': return budgetPotSheet(s);
     case 'bAccounts': return budgetAccountsSheet(s);
@@ -3427,6 +3464,7 @@ function pressEnd() {
   const ids = [...DRAG.group.querySelectorAll(':scope > [data-iid]')].map((e) => e.dataset.iid);
   if (ids.join() !== DRAG.before) {
     if (DRAG.group.dataset.reorder === 'home') saveHomeOrder(ids);
+    else if (DRAG.group.dataset.reorder === 'today') saveTodayOrder(ids);
     else if (DRAG.group.dataset.reorder === 'lists') saveListOrder(ids);
     else savePositions(ids, DRAG.group.dataset.order === 'desc');
   }
@@ -4643,6 +4681,9 @@ function seedBudget() {
 
 Object.assign(A, {
   editHome: () => openSheet({ kind: 'homeEdit' }),
+  editToday: () => openSheet({ kind: 'todayEdit' }),
+  todayToggle: (el) => { const lay = todayLayout(), id = el.dataset.id; lay.hidden = lay.hidden.includes(id) ? lay.hidden.filter((x) => x !== id) : [...lay.hidden, id]; saveTodayLayout(lay); },
+  todayReset: async () => { if (!await ask('Put the Today page back to how it started?', 'Reset')) return; setPref('today', null); render(); renderSheets(true); },
   setBoard: (el) => { setPref('cdBoard', el.dataset.v); SPUN.clear(); render(); },
   homeToggle: (el) => { const lay = homeLayout(), id = el.dataset.id; lay.hidden = lay.hidden.includes(id) ? lay.hidden.filter((x) => x !== id) : [...lay.hidden, id]; saveHomeLayout(lay); },
   homeReset: async () => { if (!await ask('Put the home screen back to how it started?', 'Reset')) return; setPref('home', null); render(); renderSheets(true); },

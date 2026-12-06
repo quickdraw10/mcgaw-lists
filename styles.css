@@ -1052,3 +1052,9 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .w-poster.crest img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .fx-crest { width: 26px; height: 32px; object-fit: contain; flex: none; background: #fff; border-radius: 6px; padding: 2px; box-sizing: content-box; }
 .w-poster.crest.wide { padding: 2px; }
+/* Today page in the family's chosen order: one column on phones, flowing columns on wider screens */
+.dash.dash-flow { display: block; }
+.dash-flow .dash-item { break-inside: avoid; margin-bottom: 14px; display: flow-root; }
+.dash-flow .dash-item > * { margin: 0; }
+@media (min-width: 760px) { .dash.dash-flow { columns: 2; column-gap: 14px; } }
+@media (min-width: 1250px) { .dash.dash-flow { columns: 3; } }
