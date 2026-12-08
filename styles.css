@@ -1115,3 +1115,6 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .imp-row .row-meta .b-amt { margin-left: auto; }
 .imp-sel { width: 100%; margin-top: 6px; padding: 7px 10px; border-radius: 10px; border: 0; background: var(--fill); color: var(--label2); font: inherit; font-size: 14px; }
 .imp-sel.on { background: color-mix(in srgb, #30B05A 16%, transparent); color: var(--label); font-weight: 600; }
+/* Count / leave out, at the end of each statement line */
+.switch.sm { transform: scale(.8); transform-origin: right center; margin-left: 4px; flex: none; }
+.row.tx-out .row-title, .row.tx-out .b-amt { opacity: .45; text-decoration: line-through; }

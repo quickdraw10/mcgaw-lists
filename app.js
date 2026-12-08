@@ -4835,7 +4835,8 @@ function actualFor(month, acc) {
   const out = n2(-ts.filter((t) => t.amount < 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
   const inn = n2(ts.filter((t) => t.amount > 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
   const unplanned = ts.filter((t) => t.amount < 0 && !inBudget(t)).sort((a, b) => a.amount - b.amount);
-  return { ts, out, inn, unplanned, unplannedTotal: n2(-unplanned.reduce((s, t) => s + t.amount, 0)) };
+  const leftOut = bTxns().filter((t) => txMonth(t) === month && t.ignored && t.amount < 0 && !inBudget(t) && (!acc || t.account_id === acc)).sort((a, b) => a.amount - b.amount);
+  return { ts, out, inn, unplanned, leftOut, unplannedTotal: n2(-unplanned.reduce((s, t) => s + t.amount, 0)) };
 }
 function looksRegular(t) {
   const k = normDesc(t.description);
@@ -4850,24 +4851,29 @@ function statementSection(month, acc) {
   const a = actualFor(month, acc);
   if (!a.ts.length) return `<div style="margin-top:14px">${btn}</div><p class="hint">No statement transactions for ${monthLabel(month)} yet.</p>`;
   const showAll = ui('unplannedAll', false);
-  const list = a.unplanned.slice(0, showAll ? 999 : 8);
+  const all = [...a.unplanned, ...a.leftOut];
+  const list = all.slice(0, showAll ? 999 : 10);
+  const planned = bTotals(month, acc).out;
+  const over = n2(a.out - planned);
   return `<div class="section-label">From your statements</div>
     <div class="b-actual">
-      <div><span>Actually out</span><b>${gbp(a.out)}</b></div>
-      <div><span>Actually in</span><b class="in">${gbp(a.inn)}</b></div>
-      <div><span>Not in budget</span><b class="${a.unplannedTotal ? 'warn' : ''}">${gbp(a.unplannedTotal)}</b></div>
+      <div><span>Budgeted spend</span><b>${gbp(planned)}</b></div>
+      <div><span>Real spend</span><b class="${over > 0.005 ? 'warn' : ''}">${gbp(a.out)}</b></div>
+      <div><span>Additional spend</span><b class="${a.unplannedTotal ? 'warn' : ''}">${gbp(a.unplannedTotal)}</b></div>
     </div>
-    <p class="hint">Moving money between your own accounts is left out of these totals.</p>
-    ${a.unplanned.length ? `<div class="section-label"><span>Not in your budget · ${a.unplanned.length}</span>${a.unplanned.length > 8 ? `<button data-a="toggleUi" data-k="unplannedAll">${showAll ? 'Show fewer' : 'Show all'}</button>` : ''}</div>
-      <div class="group">${list.map((t) => txRow(t, acc)).join('')}</div>` : ''}
+    <p class="hint">${over > 0.005 ? `${gbp(over)} more than budgeted` : over < -0.005 ? `${gbp(-over)} under budget so far` : 'Right on budget'} · money in ${gbp(a.inn)}. Additional spend is anything not in the budget. Moving money between your own accounts is left out.</p>
+    ${all.length ? `<div class="section-label"><span>Not in your budget · ${a.unplanned.length} · ${gbp(a.unplannedTotal)}</span>${all.length > 10 ? `<button data-a="toggleUi" data-k="unplannedAll">${showAll ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}</div>
+      <div class="group">${list.map((t) => txRow(t, acc, true)).join('')}</div>
+      <p class="hint" style="margin-top:6px">Switch one off to leave it out of the totals (for example moving money between your accounts).${a.leftOut.length ? ` ${a.leftOut.length} left out (${gbp(-a.leftOut.reduce((s, t) => s + t.amount, 0))}).` : ''}</p>` : ''}
     <div style="margin-top:14px">${btn}</div>`;
 }
-function txRow(t, acc) {
+function txRow(t, acc, withSwitch) {
   const a = bAccount(t.account_id);
   const d = parseYmd(t.date);
-  return `<div class="row tap" data-a="bTxn" data-id="${t.id}"><div class="row-main"><div class="row-title" style="font-size:15px">${esc(t.description || 'No description')}</div>
+  const sw = withSwitch ? `<span class="switch sm ${t.ignored ? '' : 'on'}" data-a="bTxnCount" data-id="${t.id}" role="switch" aria-checked="${!t.ignored}" aria-label="Count in totals"></span>` : '';
+  return `<div class="row tap ${t.ignored ? 'tx-out' : ''}" data-a="bTxn" data-id="${t.id}"><div class="row-main"><div class="row-title" style="font-size:15px">${esc(t.description || 'No description')}</div>
     <div class="row-meta"><span>${d.getDate()} ${MONTHS[d.getMonth()]}</span>${!acc && a ? `<span class="acc-dot" style="--c:${a.colour || '#8E8E93'}">${esc(a.name)}</span>` : ''}${looksRegular(t) ? '<span class="pill blue">Looks regular</span>' : ''}</div></div>
-    <span class="b-amt ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${gbp(Math.abs(t.amount))}</span></div>`;
+    <span class="b-amt ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${gbp(Math.abs(t.amount))}</span>${sw}</div>`;
 }
 
 /* ---------- sheets ---------- */
@@ -5018,6 +5024,7 @@ Object.assign(A, {
     await del('budget_transactions', { batch_id: el.dataset.id });
     renderSheets(true);
   },
+  bTxnCount: (el) => { const t = bTxns().find((x) => x.id === el.dataset.id); if (t) upd('budget_transactions', { id: t.id }, { ignored: !t.ignored }); },
   bRematch: async () => {
     const un = bTxns().filter((t) => !inBudget(t) && !t.ignored);
     let n = 0;
