@@ -1208,7 +1208,7 @@ function homeEditSheet() {
 function myAllTasks() {
   return S.data.items.filter((i) => {
     const l = getList(i.list_id);
-    return l && !i.done && (i.assignees || []).includes(S.me) && !i.data?.doneBy?.[S.me] && !['notice', 'meals', 'watch', 'sleep'].includes(l.type);
+    return l && !i.done && (i.assignees || []).includes(S.me) && !i.data?.doneBy?.[S.me] && !['notice', 'meals', 'watch', 'sleep', 'packing'].includes(l.type);
   });
 }
 // Work, home or both — set on My tasks, saved on this device, and used for every count in the app
