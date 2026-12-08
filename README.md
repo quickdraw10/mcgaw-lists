@@ -175,3 +175,9 @@ Setup: Supabase → SQL editor → run `supabase/watch-reminders.sql` (needs `wa
 ## Scan text
 Read the text in a photo, the camera or a PDF — shopping lists, school letters, recipes, receipts, handwriting — then copy it, add the items to a list (dates from letters become due dates on to-do lists), or pin it to the notice board. Camera button in the add bar of shopping, to-do, work, gift and packing lists; also Family → Tools → Scan text.
 Setup: Edge Functions → new function `scan` → paste `supabase/functions/scan/index.ts` → deploy (leave **Verify JWT on**). Uses the `ANTHROPIC_API_KEY` secret you already have. Without it, the app falls back to reading printed text on the device.
+
+## Shared tasks and repeating tasks
+- A to-do or work task given to more than one person is ticked off **by each person** (the circle ticks just your part; the avatars show who's done it). When everyone has, it's done. Open the task to tick for someone else, mark it done for everyone, or switch it to "Once for everyone".
+- **Repeat** (when adding, or in the task): every day, week, 2 weeks or month. When it's done it comes back the day before it's next due (daily ones on the day), with everyone's ticks cleared.
+- Optional: run `supabase/repeats.sql` so repeats come back on time even if nobody opens the app.
+- Gift lists: when adding, choose who's buying it and a buy-by date.

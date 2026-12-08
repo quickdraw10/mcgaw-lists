@@ -1093,3 +1093,14 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .ao-chips { flex-wrap: wrap; overflow: visible; }
 .ao-chips .chip { font-size: 14px; padding: 6px 11px; }
 .ao-p { padding-left: 4px !important; }
+
+/* Each person ticks it off */
+.check.on.mine { opacity: .55; }
+.stack.each { display: inline-flex; }
+.each-av { position: relative; display: inline-block; }
+.each-av:not(.ok) .av { opacity: .45; }
+.each-av.ok::after { content: "✓"; position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; background: #30B05A; color: #fff; font-size: 8px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--card); }
+.ao-sel { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.ao-sel select { position: absolute; inset: 0; opacity: 0; width: 100%; font-size: 16px; cursor: pointer; }
+.ao-note { font-size: 12px; color: var(--label2); align-self: center; }
+.ao-k { width: 54px; }

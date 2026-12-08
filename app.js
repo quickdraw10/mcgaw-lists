@@ -1346,6 +1346,11 @@ function itemRow(it, l, opts = {}) {
     if (it.data?.price) meta.push(`<span class="price">${money(+it.data.price)}</span>`);
     if ((it.hidden_from || []).length) meta.push(`<span>🤫 hidden from ${it.hidden_from.map(memberName).join(', ')}</span>`);
   }
+  if (it.data?.repeat && ['todo', 'work'].includes(l.type)) meta.push(`<span class="pill purple">↻ ${REPEAT_SHORT[it.data.repeat] || 'Repeats'}${it.done && it.data.next ? ` · back ${fmtDue(ymd(addDays(parseYmd(it.data.next), -repeatLead(it.data.repeat))))}` : ''}</span>`);
+  const each = isEach(it, l);
+  const doneBy = it.data?.doneBy || {};
+  const nDone = each ? it.assignees.filter((a) => doneBy[a]).length : 0;
+  if (each && !it.done) meta.push(`<span class="pill ${nDone ? 'green' : ''}">${nDone}/${it.assignees.length} done</span>`);
   if (subs.length) meta.push(`<span>${subs.filter((s) => s.done).length}/${subs.length} sub-tasks</span>`);
   if (it.notes && l.type !== 'notice') meta.push('<span>📝</span>');
   if (l.type === 'shopping' && it.created_by && it.created_by !== S.me && !it.assignees.length) meta.push(`<span>added by ${esc(memberName(it.created_by))}${it.data?.via === 'alexa' ? ' via Alexa' : ''}</span>`);
@@ -1353,14 +1358,15 @@ function itemRow(it, l, opts = {}) {
   const xmas = l.type === 'christmas' && !it.parent_id;
   const half = xmas && gift?.status === 'bought';
   const on = xmas ? gift?.status === 'wrapped' : it.done;
+  const mine = each && !it.done && doneBy[S.me];
   const c = listColour(l);
   const box = xmas && isMyWish(it)
     ? `<span class="wish" style="--c:${c}" aria-hidden="true">${icon('gift', 16, 2)}</span>`
-    : `<button class="check ${on ? 'on' : half ? 'half' : ''}" style="--c:${c}" data-a="toggle" data-id="${it.id}" aria-label="Tick"></button>`;
+    : `<button class="check ${on ? 'on' : mine ? 'on mine' : half || (each && nDone) ? 'half' : ''}" style="--c:${c}" data-a="toggle" data-id="${it.id}" aria-label="${each ? 'Tick off for me' : 'Tick'}"></button>`;
   return `<div class="row item ${on ? 'done' : ''}" style="--indent:50px" ${opts.context ? '' : `data-iid="${it.id}"`}>
     ${box}
     <div class="row-main" data-a="openItem" data-id="${it.id}"><div class="row-title">${esc(it.text)}</div>${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}</div>
-    ${xmas ? '' : avatarStack(it.assignees, 22)}</div>`;
+    ${xmas ? '' : each ? `<span class="stack each">${it.assignees.map((a) => `<span class="each-av ${doneBy[a] || it.done ? 'ok' : ''}">${avatar(a, 22)}</span>`).join('')}</span>` : avatarStack(it.assignees, 22)}</div>`;
 }
 const quickAdd = (l, ph, extra = '') => `<div class="quick"><span class="plus">${icon('plus', 22, 2.4)}</span><input id="qa-${l.id}" placeholder="${ph}" enterkeyhint="done" autocomplete="off" data-enter="quickAdd" data-id="${l.id}"${l.type === 'shopping' ? ' data-input="shopSuggest"' : ''}>${extra}${scanBtn(l)}</div>${l.type === 'shopping' ? `<div class="suggest" id="sg-${l.id}"></div>` : ''}`;
 // Everything bought before on this list: in the trolley now, or cleared out earlier — one per name
@@ -1470,9 +1476,64 @@ const PRI_BANDS = [[3, 'Urgent & important', 'U&I', 'red'], [2, 'Urgent', 'Urgen
 // "This week" = the coming Friday (today if it's Friday)
 function nextFriday(from = new Date()) { const d = new Date(from); d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7)); return ymd(d); }
 const DUE_SHORTCUTS = () => [['today', 'Today', today()], ['tomorrow', 'Tomorrow', ymd(addDays(new Date(), 1))], ['week', 'This week', nextFriday()]];
+/* Repeating tasks and ticking off one person at a time */
+const REPEATS = [['', 'Doesn’t repeat'], ['day', 'Every day'], ['week', 'Every week'], ['2week', 'Every 2 weeks'], ['month', 'Every month']];
+const REPEAT_SHORT = { day: 'Daily', week: 'Weekly', '2week': 'Fortnightly', month: 'Monthly' };
+function stepDate(d, r) {
+  const x = parseYmd(d);
+  if (r === 'day') x.setDate(x.getDate() + 1); else if (r === 'week') x.setDate(x.getDate() + 7);
+  else if (r === '2week') x.setDate(x.getDate() + 14); else x.setMonth(x.getMonth() + 1);
+  return ymd(x);
+}
+// Next time it's due: the next step after its due date that's still to come (or from today if it has no date)
+function nextDue(it) { const r = it.data?.repeat; let n = stepDate(it.due || today(), r); while (n <= today()) n = stepDate(n, r); return n; }
+const repeatLead = (r) => (r === 'day' ? 0 : 1); // comes back the day before (daily ones on the day)
+const isEach = (it, l) => ['todo', 'work'].includes(l.type) && !it.parent_id && (it.assignees || []).length > 1 && it.data?.each !== false;
+function donePatch(it, l, done, extraData = {}) {
+  const data = { ...(it.data || {}), ...extraData };
+  if (done && data.repeat) data.next = nextDue(it); else delete data.next;
+  const p = { done, done_by: done ? S.me : null, done_at: done ? new Date().toISOString() : null, data };
+  if (l.type === 'work' && !it.parent_id) p.status = done ? 'done' : 'todo';
+  return p;
+}
+async function tickPart(it, l, m) {
+  const db = { ...(it.data?.doneBy || {}) };
+  if (db[m]) delete db[m]; else db[m] = new Date().toISOString();
+  const all = it.assignees.every((a) => db[a]);
+  if (navigator.vibrate) navigator.vibrate(8);
+  if (all !== !!it.done) await upd('items', { id: it.id }, donePatch(it, l, all, { doneBy: db }));
+  else await upd('items', { id: it.id }, { data: { ...(it.data || {}), doneBy: db } });
+  const n = it.assignees.filter((a) => db[a]).length;
+  toast(all ? (it.data?.repeat ? `Everyone’s done — back ${fmtDue(nextDue(it))}` : 'Everyone’s done 🎉') : db[m] ? `Done for ${m === S.me ? 'you' : memberName(m)} · ${n} of ${it.assignees.length}` : `Not done for ${m === S.me ? 'you' : memberName(m)}`);
+}
+async function finishAll(it, l, done) {
+  const db = done ? Object.fromEntries(it.assignees.map((a) => [a, it.data?.doneBy?.[a] || new Date().toISOString()])) : {};
+  await upd('items', { id: it.id }, donePatch(it, l, done, { doneBy: db }));
+  if (done) for (const c of childrenOf(it.id).filter((c) => !c.done)) await upd('items', { id: c.id }, { done, done_by: S.me, done_at: new Date().toISOString() });
+  if (done && it.data?.repeat) toast(`Done — back ${fmtDue(nextDue(it))}`);
+}
+// Bring finished repeating tasks back when they're next needed
+let rolling = false;
+async function rollRepeats() {
+  if (rolling || !S.me || !S.data?.items) return;
+  rolling = true;
+  try {
+    for (const it of S.data.items.filter((i) => i.done && i.data?.repeat && i.data?.next)) {
+      if (today() < ymd(addDays(parseYmd(it.data.next), -repeatLead(it.data.repeat)))) continue;
+      const l = getList(it.list_id); if (!l) continue;
+      const data = { ...it.data, doneBy: {} }; delete data.next;
+      await upd('items', { id: it.id }, { done: false, done_by: null, done_at: null, due: it.due ? it.data.next : null, data, ...(l.type === 'work' ? { status: 'todo' } : {}) });
+      for (const c of childrenOf(it.id).filter((c) => c.done)) await upd('items', { id: c.id }, { done: false, done_by: null, done_at: null });
+    }
+  } catch (e) { console.warn(e); }
+  rolling = false;
+}
+setInterval(rollRepeats, 5 * 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(rollRepeats, 1500); });
+
 // Who and when for the next thing typed into the add bar (task lists)
-const qaWhoDefault = (l) => (l.type === 'work' || listMembers(l).length === 1 ? [S.me] : []);
-const qaWho = (l) => { const v = S.ui['qwho-' + l.id]; return Array.isArray(v) ? v : qaWhoDefault(l); };
+const qaWhoDefault = (l) => (l.type === 'christmas' ? [] : l.type === 'work' || listMembers(l).length === 1 ? [S.me] : []);
+const qaWho = (l) => { const v = S.ui['qwho-' + l.id]; return Array.isArray(v) ? (l.type === 'christmas' ? v.slice(-1) : v) : qaWhoDefault(l); };
 function qaDue(l) {
   const v = ui('wdue-' + l.id, '');
   if (v.startsWith('date:')) return v.slice(5);
@@ -1483,14 +1544,17 @@ function workDueChips(l) {
   const custom = on.startsWith('date:') ? on.slice(5) : '';
   const people = listMembers(l);
   const who = qaWho(l);
-  const whoRow = people.length > 1 ? `<div class="ao-row"><span class="ao-k">For</span><div class="ao-chips">
-      <button class="chip ${who.length ? '' : 'on'}" data-a="qaWhoNone" data-id="${l.id}">Anyone</button>
+  const gift = l.type === 'christmas';
+  const whoRow = people.length > 1 ? `<div class="ao-row"><span class="ao-k">${gift ? 'Buyer' : 'For'}</span><div class="ao-chips">
+      <button class="chip ${who.length ? '' : 'on'}" data-a="qaWhoNone" data-id="${l.id}">${gift ? 'Not decided' : 'Anyone'}</button>
       ${people.map((m) => `<button class="chip ao-p ${who.includes(m.id) ? 'on' : ''}" data-a="qaWho" data-id="${l.id}" data-m="${m.id}">${avatar(m.id, 20)}${esc(m.id === S.me ? 'Me' : m.name)}</button>`).join('')}</div></div>` : '';
-  const dueRow = `<div class="ao-row"><span class="ao-k">Due</span><div class="ao-chips">
+  const dueRow = `<div class="ao-row"><span class="ao-k">${gift ? 'By' : 'Due'}</span><div class="ao-chips">
       <button class="chip ${on ? '' : 'on'}" data-a="setWorkDue" data-id="${l.id}" data-v="">No date</button>
       ${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${on === k ? 'on' : ''}" data-a="setWorkDue" data-id="${l.id}" data-v="${k}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}
       <label class="chip ao-date ${custom ? 'on' : ''}">${icon('cal', 14, 2.2)} ${custom ? fmtDue(custom) : 'Pick a date'}<input type="date" value="${custom}" data-change="qaDate" data-id="${l.id}" aria-label="Pick a due date"></label></div></div>`;
-  return `<div class="add-opts">${whoRow}${dueRow}</div>`;
+  const rep = ui('qrep-' + l.id, '');
+  const repRow = l.type === 'christmas' ? '' : `<div class="ao-row"><span class="ao-k">Repeat</span><div class="ao-chips"><label class="chip ao-sel ${rep ? 'on' : ''}">↻ ${REPEATS.find(([k]) => k === rep)[1]}<select data-change="qaRepeat" data-id="${l.id}" aria-label="Repeat">${REPEATS.map(([k, n]) => `<option value="${k}" ${k === rep ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${rep && !on ? '<span class="ao-note">Comes back after it’s done</span>' : rep ? '<span class="ao-note">Comes back the day before</span>' : ''}</div></div>`;
+  return `<div class="add-opts">${whoRow}${dueRow}${repRow}</div>`;
 }
 // Re-draw without losing what's half-typed in the add bar
 function qaRedraw(id) {
@@ -1577,7 +1641,7 @@ function christmasView(l) {
       ${mine ? '<p class="hint">You won’t see when any of these are bought 🤫</p>' : ''}`;
   }
   if (!items.length) body += '<div class="empty"><div class="big">No gift ideas yet</div>Pick who it’s for, then add ideas. Tap the circle to move a gift from Idea → Bought → Wrapped. The person a gift is for never sees that it’s been bought.</div>';
-  return quickAdd(l, curFor ? `Gift idea for ${forLabel(curFor)}` : 'Gift idea (pick who it’s for below)') + chips + body;
+  return quickAdd(l, curFor ? `Gift idea for ${forLabel(curFor)}` : 'Gift idea (pick who it’s for below)') + workDueChips(l) + chips + body;
 }
 
 /* ---------- Packing ---------- */
@@ -2239,11 +2303,21 @@ function itemSheet(s) {
     html += `<div class="section-label"><span>${T === 'packing' ? 'Who’s packing it' : 'Assigned to'}</span>${people.length > 2 ? `<button data-a="assignAll" data-id="${it.id}">${allOn ? 'Clear' : 'Everyone'}</button>` : ''}</div>
       <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${it.assignees.includes(m.id) ? 'on' : ''}" data-a="assign" data-id="${it.id}" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>`;
   }
+  if (['todo', 'work'].includes(T) && !parent && it.assignees.length > 1) {
+    const each = it.data?.each !== false, db = it.data?.doneBy || {};
+    html += `<div class="section-label"><span>Ticking it off</span></div>
+      <div class="seg"><button class="${each ? 'on' : ''}" data-a="setEach" data-id="${it.id}" data-v="1">Each person</button><button class="${each ? '' : 'on'}" data-a="setEach" data-id="${it.id}" data-v="0">Once for everyone</button></div>`;
+    if (each) html += `<div class="group" style="padding:12px 10px;margin-top:10px"><div class="who">${it.assignees.map((a) => `<button class="${db[a] || it.done ? 'on' : ''}" data-a="tickFor" data-id="${it.id}" data-m="${a}">${avatar(a, 46)}${esc(memberName(a))}${db[a] || it.done ? ' ✓' : ''}</button>`).join('')}</div></div>
+      <button class="link-btn" data-a="finishAll" data-id="${it.id}">${it.done ? 'Mark not done for everyone' : 'Mark done for everyone'}</button>
+      <p class="hint" style="margin-top:0">Each person ticks it off for themselves. When everyone has, it’s done.</p>`;
+  }
 
   const f = [];
   if (['todo', 'work'].includes(T)) {
     f.push(`<div class="field"><label>Due</label><input type="date" value="${it.due || ''}" data-change="itemField" data-f="due" data-id="${it.id}"></div>`);
     f.push(`<div class="field col due-quick"><div class="due-chips" style="margin:0">${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${it.due === d ? 'on' : ''}" data-a="setDue" data-id="${it.id}" data-v="${d}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}${it.due ? `<button class="chip" data-a="setDue" data-id="${it.id}" data-v="">No date</button>` : ''}</div></div>`);
+    if (!parent) f.push(`<div class="field"><label>↻ Repeat</label><select data-change="itemRepeat" data-id="${it.id}">${REPEATS.map(([k, n]) => `<option value="${k}" ${(it.data?.repeat || '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`);
+    if (!parent && it.data?.repeat) f.push(`<div class="field col"><span class="hint" style="margin:0;padding:0">${it.done && it.data.next ? `Done — comes back ${fmtDue(ymd(addDays(parseYmd(it.data.next), -repeatLead(it.data.repeat))))}${it.due ? `, due ${fmtDue(it.data.next)}` : ''}.` : `When it’s done it comes back ${it.data.repeat === 'day' ? 'the next day' : 'the day before it’s next due'}${it.due ? '' : ' (add a due date to fix the day)'}.`}</span></div>`);
     if (it.due && !missing('countdowns')) {
       const cd = it.data?.cd && (S.data.countdowns || []).find((c) => c.id === it.data.cd);
       f.push(cd
@@ -2843,7 +2917,10 @@ const A = {
   setWorkView: (el) => { setPref('workView', el.dataset.v); render(); },
   setMineView: (el) => { setPref('mineView', el.dataset.v); render(); },
   setWorkDue: (el) => { const k = 'wdue-' + el.dataset.id; S.ui[k] = el.dataset.v && ui(k, '') === el.dataset.v ? '' : el.dataset.v; qaRedraw(el.dataset.id); },
-  qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : [...w, m]; qaRedraw(l.id); },
+  qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : l.type === 'christmas' ? [m] : [...w, m]; qaRedraw(l.id); },
+  setEach: async (el) => { const it = getItem(el.dataset.id); await upd('items', { id: it.id }, { data: { ...(it.data || {}), each: el.dataset.v === '1' } }); renderSheets(true); },
+  tickFor: async (el) => { const it = getItem(el.dataset.id); await tickPart(it, getList(it.list_id), el.dataset.m); renderSheets(true); },
+  finishAll: async (el) => { const it = getItem(el.dataset.id); await finishAll(it, getList(it.list_id), !it.done); renderSheets(true); },
   qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
   setUi: (el) => { const v = el.dataset.v; S.ui[el.dataset.k] = v === '1' ? true : v === '0' ? false : v; render(); const q = document.querySelector('.quick input'); if (q && el.dataset.k.match(/^(for|bag)-/)) q.focus(); },
   closeSheet: () => closeSheet(),
@@ -2945,11 +3022,17 @@ const A = {
       if (navigator.vibrate) navigator.vibrate(8);
       return setGift(it, { status: order[(order.indexOf(giftState(it.id)) + 1) % 3] });
     }
+    if (isEach(it, l)) {
+      if (it.assignees.includes(S.me)) return tickPart(it, l, S.me);
+      if (!await ask(it.done ? 'Mark this as not done for everyone?' : 'You’re not on this one. Mark it done for everyone?', it.done ? 'Not done' : 'Done for everyone')) return;
+      return finishAll(it, l, !it.done);
+    }
     const done = !it.done;
-    const patch = { done, done_by: done ? S.me : null, done_at: done ? new Date().toISOString() : null };
+    const patch = ['todo', 'work'].includes(l.type) && !it.parent_id ? donePatch(it, l, done) : { done, done_by: done ? S.me : null, done_at: done ? new Date().toISOString() : null };
     if (l.type === 'work' && !it.parent_id) patch.status = done ? 'done' : 'todo';
     if (navigator.vibrate) navigator.vibrate(8);
     await upd('items', { id: it.id }, patch);
+    if (done && it.data?.repeat) toast(`Done — back ${fmtDue(patch.data.next)}`);
     if (done) for (const c of childrenOf(it.id).filter((c) => !c.done)) await upd('items', { id: c.id }, patch.status ? { done, done_by: S.me, done_at: patch.done_at } : patch);
   },
   openItem: (el) => {
@@ -3396,7 +3479,12 @@ const ENTER = {
     if (l.type === 'christmas') {
       const f = ui('for-' + l.id, null);
       const hide = f && member(f) && f !== S.me && listMembers(l).some((m) => m.id === f) ? [f] : [];
-      return ins('items', newItem(l, raw, { data: { for: f }, hidden_from: hide }));
+      const buyer = qaWho(l)[0] || null, due = qaDue(l);
+      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = '';
+      const row = newItem(l, raw, { data: { for: f }, hidden_from: hide, due });
+      await ins('items', row);
+      if (buyer && buyer !== f && !missing('gift_status')) await setGift(row, { buyer });
+      return qaRedraw(l.id);
     }
     if (l.type === 'packing') {
       const b = ui('bag-' + l.id, S.me);
@@ -3405,9 +3493,10 @@ const ENTER = {
     }
     if (l.type === 'notice') return;
     if (l.type === 'work' || l.type === 'todo') {
-      const extra = { assignees: [...qaWho(l)], due: qaDue(l), ...(l.type === 'work' ? { status: 'todo' } : {}) };
-      // Start fresh for the next one so nothing is assigned or dated by accident
-      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = '';
+      const rp = ui('qrep-' + l.id, '');
+      const extra = { assignees: [...qaWho(l)], due: qaDue(l), ...(l.type === 'work' ? { status: 'todo' } : {}), ...(rp ? { data: { repeat: rp } } : {}) };
+      // Start fresh for the next one so nothing is assigned, dated or repeated by accident
+      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = ''; S.ui['qrep-' + l.id] = '';
       await ins('items', newItem(l, raw, extra));
       return qaRedraw(l.id);
     }
@@ -5243,6 +5332,13 @@ Object.assign(A, {
   },
 });
 Object.assign(CHANGE, {
+  itemRepeat: async (el) => {
+    const it = getItem(el.dataset.id), data = { ...(it.data || {}) };
+    if (el.value) data.repeat = el.value; else { delete data.repeat; delete data.next; }
+    if (it.done && data.repeat) data.next = nextDue({ ...it, data });
+    await upd('items', { id: it.id }, { data }); renderSheets(true);
+  },
+  qaRepeat: (el) => { S.ui['qrep-' + el.dataset.id] = el.value; qaRedraw(el.dataset.id); },
   qaDate: (el) => { S.ui['wdue-' + el.dataset.id] = el.value ? 'date:' + el.value : ''; qaRedraw(el.dataset.id); },
   scanFile: (el) => { const f = el.files?.[0]; el.value = ''; if (f) scanProcess(topSheet(), f); },
   scanTarget: (el) => { topSheet().target = el.value; renderSheets(true); },
@@ -5267,6 +5363,7 @@ async function start() {
     render();
     await reload();
     store.subscribe(scheduleReload);
+    setTimeout(rollRepeats, 2000);
     if (window.PW_RECOVERY) askNewPassword();
     loadTodo(true);
     loadOutlook();
