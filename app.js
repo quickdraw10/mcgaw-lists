@@ -1431,7 +1431,7 @@ function todoView(l) {
   const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
   let body = priorityGroups(open, l);
   if (!open.length) body = `<div class="empty"><div class="big">Nothing to do</div>Add a task, then tap it to set a due date, assign it, or break it into sub-tasks.</div>`;
-  return quickAdd(l, 'New task') + mineToggle(l) + body + doneSection(l, done, 'Completed') + outlookBar(l);
+  return quickAdd(l, 'New task') + workDueChips(l) + mineToggle(l) + body + doneSection(l, done, 'Completed') + outlookBar(l);
 }
 
 function priorityGroups(rows, l, sort = 'order') {
@@ -1470,9 +1470,34 @@ const PRI_BANDS = [[3, 'Urgent & important', 'U&I', 'red'], [2, 'Urgent', 'Urgen
 // "This week" = the coming Friday (today if it's Friday)
 function nextFriday(from = new Date()) { const d = new Date(from); d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7)); return ymd(d); }
 const DUE_SHORTCUTS = () => [['today', 'Today', today()], ['tomorrow', 'Tomorrow', ymd(addDays(new Date(), 1))], ['week', 'This week', nextFriday()]];
+// Who and when for the next thing typed into the add bar (task lists)
+const qaWhoDefault = (l) => (l.type === 'work' || listMembers(l).length === 1 ? [S.me] : []);
+const qaWho = (l) => { const v = S.ui['qwho-' + l.id]; return Array.isArray(v) ? v : qaWhoDefault(l); };
+function qaDue(l) {
+  const v = ui('wdue-' + l.id, '');
+  if (v.startsWith('date:')) return v.slice(5);
+  return DUE_SHORTCUTS().find(([k]) => k === v)?.[2] || null;
+}
 function workDueChips(l) {
   const on = ui('wdue-' + l.id, '');
-  return `<div class="due-chips">${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${on === k ? 'on' : ''}" data-a="setWorkDue" data-id="${l.id}" data-v="${k}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}</div>`;
+  const custom = on.startsWith('date:') ? on.slice(5) : '';
+  const people = listMembers(l);
+  const who = qaWho(l);
+  const whoRow = people.length > 1 ? `<div class="ao-row"><span class="ao-k">For</span><div class="ao-chips">
+      <button class="chip ${who.length ? '' : 'on'}" data-a="qaWhoNone" data-id="${l.id}">Anyone</button>
+      ${people.map((m) => `<button class="chip ao-p ${who.includes(m.id) ? 'on' : ''}" data-a="qaWho" data-id="${l.id}" data-m="${m.id}">${avatar(m.id, 20)}${esc(m.id === S.me ? 'Me' : m.name)}</button>`).join('')}</div></div>` : '';
+  const dueRow = `<div class="ao-row"><span class="ao-k">Due</span><div class="ao-chips">
+      <button class="chip ${on ? '' : 'on'}" data-a="setWorkDue" data-id="${l.id}" data-v="">No date</button>
+      ${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${on === k ? 'on' : ''}" data-a="setWorkDue" data-id="${l.id}" data-v="${k}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}
+      <label class="chip ao-date ${custom ? 'on' : ''}">${icon('cal', 14, 2.2)} ${custom ? fmtDue(custom) : 'Pick a date'}<input type="date" value="${custom}" data-change="qaDate" data-id="${l.id}" aria-label="Pick a due date"></label></div></div>`;
+  return `<div class="add-opts">${whoRow}${dueRow}</div>`;
+}
+// Re-draw without losing what's half-typed in the add bar
+function qaRedraw(id) {
+  const q = document.getElementById('qa-' + id), v = q ? q.value : '';
+  render();
+  const n = document.getElementById('qa-' + id);
+  if (n) { n.value = v; if (v || document.activeElement === document.body) n.focus(); }
 }
 function workView(l) {
   let items = itemsOf(l.id);
@@ -2817,7 +2842,9 @@ const A = {
   setWorkSort: (el) => { setPref('workSort', el.dataset.v); render(); },
   setWorkView: (el) => { setPref('workView', el.dataset.v); render(); },
   setMineView: (el) => { setPref('mineView', el.dataset.v); render(); },
-  setWorkDue: (el) => { const k = 'wdue-' + el.dataset.id; S.ui[k] = ui(k, '') === el.dataset.v ? '' : el.dataset.v; render(); const q = document.getElementById('qa-' + el.dataset.id); if (q) q.focus(); },
+  setWorkDue: (el) => { const k = 'wdue-' + el.dataset.id; S.ui[k] = el.dataset.v && ui(k, '') === el.dataset.v ? '' : el.dataset.v; qaRedraw(el.dataset.id); },
+  qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : [...w, m]; qaRedraw(l.id); },
+  qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
   setUi: (el) => { const v = el.dataset.v; S.ui[el.dataset.k] = v === '1' ? true : v === '0' ? false : v; render(); const q = document.querySelector('.quick input'); if (q && el.dataset.k.match(/^(for|bag)-/)) q.focus(); },
   closeSheet: () => closeSheet(),
   restorePast: async (el) => {
@@ -3376,11 +3403,14 @@ const ENTER = {
       const p = parsePackQty(raw);
       return ins('items', newItem(l, p.text, { quantity: p.qty || null, data: { bag: b }, assignees: b === 'shared' ? [] : [b] }));
     }
-    if (l.type === 'work') {
-      const pick = DUE_SHORTCUTS().find(([k]) => k === ui('wdue-' + l.id, ''));
-      return ins('items', newItem(l, raw, { status: 'todo', assignees: [S.me], ...(pick ? { due: pick[2] } : {}) }));
-    }
     if (l.type === 'notice') return;
+    if (l.type === 'work' || l.type === 'todo') {
+      const extra = { assignees: [...qaWho(l)], due: qaDue(l), ...(l.type === 'work' ? { status: 'todo' } : {}) };
+      // Start fresh for the next one so nothing is assigned or dated by accident
+      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = '';
+      await ins('items', newItem(l, raw, extra));
+      return qaRedraw(l.id);
+    }
     const solo = listMembers(l).length === 1;
     return ins('items', newItem(l, raw, { assignees: solo ? [S.me] : [] }));
   },
@@ -5213,6 +5243,7 @@ Object.assign(A, {
   },
 });
 Object.assign(CHANGE, {
+  qaDate: (el) => { S.ui['wdue-' + el.dataset.id] = el.value ? 'date:' + el.value : ''; qaRedraw(el.dataset.id); },
   scanFile: (el) => { const f = el.files?.[0]; el.value = ''; if (f) scanProcess(topSheet(), f); },
   scanTarget: (el) => { topSheet().target = el.value; renderSheets(true); },
 });
