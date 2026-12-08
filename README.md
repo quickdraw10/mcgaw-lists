@@ -171,3 +171,7 @@ A private list: tap **Going to sleep** and **I'm awake** (also on the Today page
 ## Watchlist reminders
 A phone notification before anything with a time on the Watchlist starts, for each person in "Watch with". Everyone chooses their own: the 🔔 button on the Watchlist (off, 10/15/30 min, 1–2 hours or a day before; 30 minutes if not set), and "Remind me" on a single programme to change it just for that one.
 Setup: Supabase → SQL editor → run `supabase/watch-reminders.sql` (needs `watch.sql` first). It checks every 5 minutes using the database's built-in scheduler (pg_cron) and sends through the existing notification set-up.
+
+## Scan text
+Read the text in a photo, the camera or a PDF — shopping lists, school letters, recipes, receipts, handwriting — then copy it, add the items to a list (dates from letters become due dates on to-do lists), or pin it to the notice board. Camera button in the add bar of shopping, to-do, work, gift and packing lists; also Family → Tools → Scan text.
+Setup: Edge Functions → new function `scan` → paste `supabase/functions/scan/index.ts` → deploy (leave **Verify JWT on**). Uses the `ANTHROPIC_API_KEY` secret you already have. Without it, the app falls back to reading printed text on the device.

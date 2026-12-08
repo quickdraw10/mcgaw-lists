@@ -35,6 +35,7 @@ const IC = {
   person: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6.3 7.5-6.3s6.7 2.3 7.5 6.3"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15ZM10 20.5a2.2 2.2 0 0 0 4 0"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  camera: '<path d="M4 8.5A2 2 0 0 1 6 6.5h2l1.6-2h4.8l1.6 2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><circle cx="12" cy="13" r="3.6"/>',
   tv: '<rect x="3" y="5" width="18" height="12.5" rx="2.2"/><path d="M8.5 21h7M12 17.5V21"/>',
   moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>',
   house: '<path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1Z"/>',
@@ -331,6 +332,17 @@ class SupaStore {
     }
     return data;
   }
+  async scan(data, mime, listType) {
+    const { data: r, error } = await this.sb.functions.invoke('scan', { body: { data, mime, listType } });
+    if (error) {
+      const st = error.context?.status || 0;
+      let j = null; try { j = await error.context.json(); } catch { /* */ }
+      const e = new Error(j?.error || j?.message || (st === 404 ? 'One setup step first: add the “scan” function in Supabase' : 'Couldn’t read that — check your connection'));
+      e.missing = st === 404 || j?.code === 'NOT_FOUND';
+      throw e;
+    }
+    return r;
+  }
   async watch(action, payload = {}) {
     const { data, error } = await this.sb.functions.invoke('watch', { body: { action, ...payload } });
     if (error) {
@@ -447,6 +459,13 @@ class DemoStore {
   async insertIgnore(t, rows, key) { if (!this.db[t]) this.db[t] = []; const have = new Set(this.db[t].map((r) => r[key])); this.db[t].push(...rows.filter((r) => !have.has(r[key]))); this.persist(); }
   async todo() { throw new Error('Microsoft To Do sync works once the app is connected to Supabase'); }
   async outlook() { throw new Error('Outlook works once the app is connected to Supabase'); }
+  async scan(data, mime, listType) {
+    // Demo: a pretend result
+    await new Promise((r) => setTimeout(r, 900));
+    const d = (n) => ymd(addDays(new Date(), n));
+    if (/shopping/i.test(listType)) return { kind: 'list', title: 'Handwritten shopping list', text: 'milk x2\nbread\n6 eggs\nbananas\ncheddar\nwashing up liquid', items: [{ text: 'Milk', qty: '2' }, { text: 'Bread' }, { text: 'Eggs', qty: '6' }, { text: 'Bananas' }, { text: 'Cheddar' }, { text: 'Washing up liquid' }] };
+    return { kind: 'letter', title: 'Letter from school', text: 'Dear parents,\nNon-uniform day this Friday — please bring £1.\nThe Christmas fair is on ' + d(9) + ' from 3:30pm.\nPlease return the trip permission slip by Monday.', items: [{ text: 'Non-uniform day — bring £1', due: d(3) }, { text: 'Christmas fair', due: d(9), time: '15:30' }, { text: 'Return trip permission slip', due: d(6) }] };
+  }
   async watch(action, p = {}) {
     // Demo: pretend answers so the screens can be tried out
     await new Promise((r) => setTimeout(r, 400));
@@ -1243,6 +1262,8 @@ function familyView() {
   }).join('');
   return `<div class="nav"><span></span></div><h1 class="large">Family</h1>
     <div class="profile-card">${avatar(S.me, 76)}<h2>${esc(me?.name)}</h2><p>The McGaw Family${DEMO ? ' · demo mode' : ''}</p></div>
+    <div class="section-label">Tools</div>
+    <div class="group"><div class="row tap" data-a="scan"><span class="tile-icon sm" style="--c:#0A84FF">${icon('camera', 18)}</span><div class="row-main"><div class="row-title">Scan text</div><div class="row-sub">From a photo, the camera or a PDF — copy it or add it to a list</div></div><span class="chev">${icon('chevR', 16, 2.4)}</span></div></div>
     <div class="section-label">This iPhone</div>
     <div class="group">
       <div class="row tap" data-a="push"><span class="tile-icon sm" style="--c:#FF3B30">${icon('bell', 18)}</span><div class="row-main"><div class="row-title">Notifications</div><div class="row-sub">${pushOn ? 'On for this iPhone' : standalone ? 'Tap to turn on' : 'Add to Home Screen first'}</div></div><span class="switch ${pushOn ? 'on' : ''}"></span></div>
@@ -1341,7 +1362,7 @@ function itemRow(it, l, opts = {}) {
     <div class="row-main" data-a="openItem" data-id="${it.id}"><div class="row-title">${esc(it.text)}</div>${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}</div>
     ${xmas ? '' : avatarStack(it.assignees, 22)}</div>`;
 }
-const quickAdd = (l, ph, extra = '') => `<div class="quick"><span class="plus">${icon('plus', 22, 2.4)}</span><input id="qa-${l.id}" placeholder="${ph}" enterkeyhint="done" autocomplete="off" data-enter="quickAdd" data-id="${l.id}"${l.type === 'shopping' ? ' data-input="shopSuggest"' : ''}>${extra}</div>${l.type === 'shopping' ? `<div class="suggest" id="sg-${l.id}"></div>` : ''}`;
+const quickAdd = (l, ph, extra = '') => `<div class="quick"><span class="plus">${icon('plus', 22, 2.4)}</span><input id="qa-${l.id}" placeholder="${ph}" enterkeyhint="done" autocomplete="off" data-enter="quickAdd" data-id="${l.id}"${l.type === 'shopping' ? ' data-input="shopSuggest"' : ''}>${extra}${scanBtn(l)}</div>${l.type === 'shopping' ? `<div class="suggest" id="sg-${l.id}"></div>` : ''}`;
 // Everything bought before on this list: in the trolley now, or cleared out earlier — one per name
 function boughtBefore(listId) {
   const seen = new Map();
@@ -1950,6 +1971,104 @@ function sleepSheet(s) {
 }
 setInterval(() => { document.querySelectorAll('[data-sleeptick]').forEach((el) => { el.textContent = dur((Date.now() - new Date(el.dataset.sleeptick)) / 60000); }); }, 20000);
 
+/* ---------- Scan text from a photo or document ---------- */
+const SCAN_TYPES = ['shopping', 'todo', 'work', 'christmas', 'packing', 'notice'];
+const scanTargets = () => S.data.lists.filter((l) => SCAN_TYPES.includes(l.type)).sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type));
+const scanBtn = (l) => (SCAN_TYPES.includes(l.type) && l.type !== 'notice' ? `<button class="icon-btn scan-btn" data-a="scan" data-id="${l.id}" aria-label="Scan a photo or document">${icon('camera', 20)}</button>` : '');
+// Shrink a photo so it uploads quickly (and turn iPhone formats into JPEG)
+async function scanPrepImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Couldn’t open that picture — try a JPEG or PNG')); i.src = url; });
+    const max = 2000, k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
+const fileToDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Couldn’t read that file')); r.readAsDataURL(file); });
+// On-device fallback (no Claude): Tesseract, printed text only
+let tessLoading = null;
+async function scanOnDevice(dataUrl) {
+  if (!window.Tesseract) {
+    tessLoading = tessLoading || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'; s.onload = res; s.onerror = () => rej(new Error('Couldn’t load the text reader — check your connection')); document.head.appendChild(s); });
+    await tessLoading;
+  }
+  const r = await window.Tesseract.recognize(dataUrl, 'eng');
+  const text = (r.data?.text || '').trim();
+  return { kind: 'other', title: '', text, items: linesToItems(text), engine: 'device' };
+}
+function linesToItems(text) {
+  return text.split(/\r?\n/).map((x) => x.replace(/^\s*(?:[-*•·▪◦□☐✓✔]|\d+[.)]|\[\s?[xX]?\s?\])\s*/, '').trim()).filter((x) => x.length > 1 && x.length < 120).slice(0, 60).map((t) => ({ text: t, qty: null, due: null, time: null }));
+}
+function scanDefaultTarget(listId) {
+  if (listId && getList(listId)) return listId;
+  const ts = scanTargets();
+  return (ts.find((l) => l.type === 'shopping') || ts.find((l) => l.type === 'todo') || ts[0])?.id || '';
+}
+function scanSheet(s) {
+  let html = head('Scan text', '<button class="txt" data-a="closeSheet">Close</button>', s.stage === 'done' ? '<button class="txt r" data-a="scanAgain">New scan</button>' : '<span></span>');
+  const pickers = `<input type="file" id="scan-cam" accept="image/*" capture="environment" hidden data-change="scanFile">
+    <input type="file" id="scan-file" accept="image/*,application/pdf,.pdf,.txt,text/plain" hidden data-change="scanFile">`;
+  if (s.stage === 'pick') {
+    return html + pickers + `<p class="hint" style="margin-top:0">Shopping lists, school letters, recipes, receipts, handwritten notes — it reads the text, then you can copy it or add it to a list.</p>
+      <div class="scan-pick">
+        <button class="scan-big" data-a="scanCam"><span>📷</span><b>Take a photo</b><small>Use the camera</small></button>
+        <button class="scan-big" data-a="scanPickFile"><span>🖼️</span><b>Photo or file</b><small>Photos, screenshots, PDFs</small></button>
+      </div>
+      ${s.err ? `<p class="hint" style="color:var(--red)">${esc(s.err)}</p>` : ''}
+      <p class="hint">Tip: hold the phone flat over the page, in good light, with the whole page in view.</p>`;
+  }
+  if (s.thumb) html += `<div class="scan-thumb">${s.thumb.startsWith('data:image') ? `<img src="${s.thumb}" alt="">` : `<span class="scan-doc">📄 ${esc(s.fileName || 'Document')}</span>`}</div>`;
+  if (s.stage === 'busy') return html + `<div class="scan-busy"><div class="spinner"></div>Reading the text…</div>`;
+  const ts = scanTargets(), tgt = getList(s.target);
+  const on = s.items.filter((i) => i.on).length;
+  html += `${s.title ? `<div class="scan-title">${esc(s.title)}</div>` : ''}
+    <div class="section-label"><span>Text</span><button data-a="scanCopy">Copy</button></div>
+    <div class="group"><textarea class="textarea scan-text" data-input="scanText" rows="8" placeholder="No text found">${esc(s.text)}</textarea></div>
+    ${s.engine === 'device' ? '<p class="hint">Read on this device (printed text only). Set up the “scan” function in Supabase for handwriting, PDFs and smarter lists.</p>' : ''}`;
+  if (ts.length) {
+    html += `<div class="section-label"><span>Add to a list</span></div>
+      <div class="group"><div class="field"><label>List</label><select data-change="scanTarget">${ts.map((l) => `<option value="${l.id}" ${l.id === s.target ? 'selected' : ''}>${esc(l.title)} · ${TYPES[l.type].name}</option>`).join('')}</select></div></div>`;
+    if (tgt?.type === 'notice') {
+      html += `<button class="btn" style="margin-top:12px" data-a="scanNotice" ${s.text.trim() ? '' : 'disabled'}>Pin the text to ${esc(tgt.title)}</button>`;
+    } else if (s.items.length) {
+      html += `<div class="section-label"><span>${s.items.length} item${s.items.length === 1 ? '' : 's'} found</span><button data-a="scanAll">${on === s.items.length ? 'None' : 'All'}</button></div>
+        <div class="group">${s.items.map((i, k) => `<div class="row scan-row"><button class="check ${i.on ? 'on' : ''}" style="--c:${listColour(tgt)}" data-a="scanTick" data-i="${k}"></button><div class="row-main"><input class="scan-in" value="${esc(i.text)}" data-input="scanItem" data-i="${k}"><div class="row-meta">${i.qty ? `<span class="pill">${esc(i.qty)}</span>` : ''}${i.due && ['todo', 'work'].includes(tgt?.type) ? `<span class="pill orange">${fmtDue(i.due)}${i.time ? ' ' + i.time : ''}</span>` : ''}</div></div></div>`).join('')}</div>
+        <button class="btn" style="margin-top:12px" data-a="scanAdd" ${on ? '' : 'disabled'}>Add ${on} to ${esc(tgt?.title || 'the list')}</button>`;
+    } else html += '<p class="hint">Nothing that looks like list items — you can still copy the text.</p>';
+  }
+  return html;
+}
+async function scanProcess(s, file) {
+  s.err = ''; s.fileName = file.name;
+  const isText = /^text\//.test(file.type) || /\.txt$/i.test(file.name);
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (!isText && !isPdf && !/^image\//.test(file.type) && !/\.(heic|heif|jpe?g|png|webp|gif)$/i.test(file.name)) { s.err = 'Use a photo, a PDF or a text file'; return renderSheets(true); }
+  if (file.size > 10e6 && isPdf) { s.err = 'That PDF is too big (over 10 MB)'; return renderSheets(true); }
+  s.stage = 'busy'; renderSheets(true);
+  try {
+    let r;
+    if (isText) { const t = await file.text(); r = { kind: 'note', title: file.name.replace(/\.[^.]+$/, ''), text: t, items: linesToItems(t) }; s.thumb = 'file'; }
+    else {
+      const data = isPdf ? await fileToDataUrl(file) : await scanPrepImage(file);
+      s.thumb = isPdf ? 'file' : data; renderSheets(true);
+      try { r = await store.scan(data, isPdf ? 'application/pdf' : 'image/jpeg', TYPES[getList(s.target)?.type]?.name || ''); }
+      catch (e) { if (e.missing && !isPdf) r = await scanOnDevice(data); else throw e; }
+    }
+    Object.assign(s, { stage: 'done', text: r.text || '', title: r.title || '', engine: r.engine || 'claude', items: (r.items || []).map((i) => ({ ...i, on: true })) });
+  } catch (e) { s.stage = 'pick'; s.err = e.message || 'Couldn’t read that'; }
+  if (S.sheets.includes(s)) renderSheets(true);
+}
+async function addScanned(l, it) {
+  const text = it.text.trim(); if (!text) return;
+  if (l.type === 'todo' || l.type === 'work') {
+    const solo = listMembers(l).length === 1;
+    return ins('items', newItem(l, text, { ...(l.type === 'work' ? { status: 'todo', assignees: [S.me] } : { assignees: solo ? [S.me] : [] }), due: it.due || null, ...(it.time ? { notes: `At ${it.time}` } : {}) }));
+  }
+  const qty = it.qty && /^\d/.test(it.qty) ? it.qty.replace(/\s+/g, '') : '';
+  return ENTER.quickAdd({ dataset: { id: l.id }, value: qty && l.type === 'shopping' ? `${qty} ${text}` : text });
+}
 /* ============================================================
    Sheets
    ============================================================ */
@@ -2002,6 +2121,7 @@ function sheetHtml(s) {
     case 'countdown': return countdownSheet(s);
     case 'homeEdit': return homeEditSheet();
     case 'todayEdit': return todayEditSheet();
+    case 'scan': return scanSheet(s);
     case 'bEntry': return budgetEntrySheet(s);
     case 'bPot': return budgetPotSheet(s);
     case 'bAccounts': return budgetAccountsSheet(s);
@@ -5065,6 +5185,41 @@ Object.assign(ENTER, {
 });
 
 Object.assign(CHANGE, { watchDate: (el) => { topSheet().draft.date = el.value; renderSheets(true); }, watchTime: (el) => { topSheet().draft.time = el.value; renderSheets(true); } });
+
+Object.assign(A, {
+  scan: (el) => openSheet({ kind: 'scan', stage: 'pick', target: scanDefaultTarget(el?.dataset?.id), items: [], text: '' }),
+  scanCam: () => $('#scan-cam')?.click(),
+  scanPickFile: () => $('#scan-file')?.click(),
+  scanAgain: () => { const s = topSheet(); Object.assign(s, { stage: 'pick', thumb: null, items: [], text: '', title: '', err: '' }); renderSheets(true); },
+  scanCopy: async () => { try { await navigator.clipboard.writeText(topSheet().text); toast('Copied'); } catch { toast('Select the text and copy it'); } },
+  scanTick: (el) => { const s = topSheet(), i = s.items[+el.dataset.i]; i.on = !i.on; renderSheets(true); },
+  scanAll: () => { const s = topSheet(); const on = !s.items.every((i) => i.on); s.items.forEach((i) => { i.on = on; }); renderSheets(true); },
+  scanAdd: async () => {
+    const s = topSheet(), l = getList(s.target);
+    const pick = s.items.filter((i) => i.on && i.text.trim());
+    if (!l || !pick.length) return;
+    S.sheets.pop(); renderSheets(true);
+    for (const it of pick) { try { await addScanned(l, it); } catch { /* keep going */ } }
+    toast(`Added ${pick.length} to ${l.title}`);
+    if (route().name !== 'list' || route().id !== l.id) go(`#/list/${l.id}`);
+  },
+  scanNotice: async () => {
+    const s = topSheet(), l = getList(s.target);
+    const text = s.text.trim(); if (!l || !text) return;
+    const [first, ...rest] = text.split('\n');
+    S.sheets.pop(); renderSheets(true);
+    await ins('items', newItem(l, (s.title || first).slice(0, 140), { notes: s.title ? text : rest.join('\n').trim() || null, data: { colour: '#FFD60A', pinned: false, until: null, seen: [] } }));
+    toast('Pinned to the notice board');
+  },
+});
+Object.assign(CHANGE, {
+  scanFile: (el) => { const f = el.files?.[0]; el.value = ''; if (f) scanProcess(topSheet(), f); },
+  scanTarget: (el) => { topSheet().target = el.value; renderSheets(true); },
+});
+Object.assign(INPUT, {
+  scanText: (el) => { topSheet().text = el.value; },
+  scanItem: (el) => { topSheet().items[+el.dataset.i].text = el.value; },
+});
 
 async function start() {
   try {
