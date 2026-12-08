@@ -1204,11 +1204,19 @@ function homeEditSheet() {
 }
 
 /* ---------- My tasks ---------- */
-function myOpenTasks() {
+// Everything open and assigned to me (and not already ticked off by me on a shared task)
+function myAllTasks() {
   return S.data.items.filter((i) => {
     const l = getList(i.list_id);
-    return l && !i.done && (i.assignees || []).includes(S.me) && !['notice', 'meals', 'watch', 'sleep'].includes(l.type);
+    return l && !i.done && (i.assignees || []).includes(S.me) && !i.data?.doneBy?.[S.me] && !['notice', 'meals', 'watch', 'sleep'].includes(l.type);
   });
+}
+// Work, home or both — set on My tasks, saved on this device, and used for every count in the app
+const mineScope = () => pref('mineScope', 'both');
+const isWorkTask = (i) => getList(i.list_id)?.type === 'work';
+function myOpenTasks() {
+  const sc = mineScope(), all = myAllTasks();
+  return sc === 'work' ? all.filter(isWorkTask) : sc === 'home' ? all.filter((i) => !isWorkTask(i)) : all;
 }
 function mineListView(items) {
   const t = today(), wk = ymd(addDays(new Date(), 7));
@@ -1236,7 +1244,13 @@ function mineView() {
   if (!items.length) body = `<div class="empty"><div class="big">All clear 🎉</div>Anything assigned to you across the family’s lists will show up here.</div>`;
   else if (view === 'list') body = mineListView(items);
   else body = workCalendar(null, items, view === 'day' ? 1 : view === '3' ? 3 : 7, true);
-  return `<div class="nav"><span></span></div><h1 class="large">My tasks</h1>${items.length ? views : ''}${body}`;
+  const all = myAllTasks(), sc = mineScope();
+  const nWork = all.filter(isWorkTask).length, nHome = all.length - nWork;
+  const scope = `<div class="seg mine-scope">${[['home', '🏠 Home', nHome], ['work', '💼 Work', nWork], ['both', 'Both', all.length]].map(([k, n, c]) => `<button class="${sc === k ? 'on' : ''}" data-a="setMineScope" data-v="${k}">${n} <span class="muted">${c}</span></button>`).join('')}</div>`;
+  const hidden = all.length - items.length;
+  const note = hidden ? `<p class="hint" style="margin:6px 4px 0">${hidden} ${sc === 'home' ? 'work' : 'home'} task${hidden === 1 ? '' : 's'} hidden</p>` : '';
+  if (!items.length && all.length) body = `<div class="empty"><div class="big">Nothing ${sc === 'home' ? 'at home' : 'for work'} 🎉</div>${hidden} ${sc === 'home' ? 'work' : 'home'} task${hidden === 1 ? '' : 's'} hidden.</div>`;
+  return `<div class="nav"><span></span></div><h1 class="large">My tasks</h1>${all.length ? scope + note : ''}${items.length ? views : ''}${body}`;
 }
 
 /* ---------- Activity ---------- */
@@ -2918,6 +2932,7 @@ const A = {
   setMineView: (el) => { setPref('mineView', el.dataset.v); render(); },
   setWorkDue: (el) => { const k = 'wdue-' + el.dataset.id; S.ui[k] = el.dataset.v && ui(k, '') === el.dataset.v ? '' : el.dataset.v; qaRedraw(el.dataset.id); },
   qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : l.type === 'christmas' ? [m] : [...w, m]; qaRedraw(l.id); },
+  setMineScope: (el) => { setPref('mineScope', el.dataset.v); render(); },
   setEach: async (el) => { const it = getItem(el.dataset.id); await upd('items', { id: it.id }, { data: { ...(it.data || {}), each: el.dataset.v === '1' } }); renderSheets(true); },
   tickFor: async (el) => { const it = getItem(el.dataset.id); await tickPart(it, getList(it.list_id), el.dataset.m); renderSheets(true); },
   finishAll: async (el) => { const it = getItem(el.dataset.id); await finishAll(it, getList(it.list_id), !it.done); renderSheets(true); },

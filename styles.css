@@ -1104,3 +1104,4 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .ao-sel select { position: absolute; inset: 0; opacity: 0; width: 100%; font-size: 16px; cursor: pointer; }
 .ao-note { font-size: 12px; color: var(--label2); align-self: center; }
 .ao-k { width: 54px; }
+.mine-scope { margin: 4px 0 0; } .mine-scope .muted { font-weight: 600; margin-left: 2px; }
