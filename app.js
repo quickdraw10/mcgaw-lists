@@ -28,6 +28,7 @@ const IC = {
   chevR: '<path d="m9.5 6 6 6-6 6"/>',
   chevL: '<path d="m14.5 6-6 6 6 6"/>',
   people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.8 14.6c2.4-.4 4.2 1.1 4.7 4.4"/>',
+  send: '<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12.5v6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 2-2v-6"/>',
   more: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
   grip: '<path d="M5 9h14M5 15h14"/>',
   inbox: '<path d="M4 13l2.5-7.5h11L20 13v5.5H4z"/><path d="M4 13h4.5l1 2h5l1-2H20"/>',
@@ -1332,6 +1333,7 @@ function listView(id) {
       <button class="back" data-a="go" data-h="#/">${icon('chevL', 22, 2.4)}Lists</button>
       <div class="actions">
         <button data-a="share" data-id="${l.id}" aria-label="Sharing">${avatarStack(people, 28)}</button>
+        ${EXPORT_TYPES.includes(l.type) ? `<button class="icon-btn" data-a="exportList" data-id="${l.id}" aria-label="Send this list">${icon('send', 20, 2.2)}</button>` : ''}
         <button class="icon-btn" data-a="listMenu" data-id="${l.id}" aria-label="List options">${icon('more', 20, 2.6)}</button>
       </div></div>
     <div class="eyebrow" style="color:${isLight(listColour(l)) ? `color-mix(in srgb, ${listColour(l)} 55%, var(--label))` : listColour(l)}">${TYPES[l.type].name}${isOwner(l) ? '' : ' · ' + esc(memberName(l.owner)) + '’s list'}</div>
@@ -2172,6 +2174,94 @@ async function addScanned(l, it) {
   const qty = it.qty && /^\d/.test(it.qty) ? it.qty.replace(/\s+/g, '') : '';
   return ENTER.quickAdd({ dataset: { id: l.id }, value: qty && l.type === 'shopping' ? `${qty} ${text}` : text });
 }
+/* ---------- Send a list (WhatsApp, Messages, copy) ---------- */
+const EXPORT_TYPES = ['shopping', 'todo', 'work', 'christmas', 'packing', 'watch'];
+const isGiftDone = (i) => ['bought', 'wrapped'].includes(giftState(i.id)) && !isMyWish(i);
+const exportOpen = (l, i) => (l.type === 'christmas' ? !isGiftDone(i) : !i.done);
+function exportPool(l) { return itemsOf(l.id).filter((i) => !i.parent_id).sort((a, b) => a.position - b.position); }
+function exportItems(l, s) {
+  const pool = exportPool(l);
+  if (s.mode === 'pick') return pool.filter((i) => s.sel[i.id]);
+  if (s.mode === 'all') return pool;
+  return pool.filter((i) => exportOpen(l, i));
+}
+function exportLine(l, i, s) {
+  const done = !exportOpen(l, i);
+  let t = i.text.trim();
+  if (l.type === 'shopping' && i.quantity) t = /^\d+$/.test(String(i.quantity).trim()) ? `${i.quantity} × ${t}` : `${t} (${i.quantity})`;
+  if (l.type === 'packing' && i.quantity) t = `${t} ×${i.quantity}`;
+  const bits = [];
+  if (['todo', 'work'].includes(l.type)) {
+    if ((i.assignees || []).length) bits.push(i.assignees.map(memberName).join(' & '));
+    if (i.due) bits.push(fmtDue(i.due));
+  }
+  if (l.type === 'christmas') {
+    if (s.prices && i.data?.price) bits.push(money(+i.data.price));
+    if (s.mode !== 'open' && isGiftDone(i)) bits.push('bought ✓');
+  }
+  if (l.type === 'watch') {
+    if (i.due) bits.push(`${fmtDue(i.due)}${i.data?.time ? ' ' + i.data.time : ''}`);
+    const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)).map((w) => w.name);
+    if (ch.length) bits.push(ch.slice(0, 3).join(', '));
+  }
+  const strike = done && l.type !== 'christmas';
+  let line = `${strike ? '✅' : '•'} ${strike ? `~${t}~` : t}${bits.length ? ` — ${bits.join(' · ')}` : ''}`;
+  if (l.type === 'christmas' && s.links && i.data?.link) line += `\n   ${i.data.link}`;
+  for (const c of childrenOf(i.id).filter((c) => s.mode === 'all' || !c.done)) line += `\n   ◦ ${c.done ? `~${c.text}~` : c.text}`;
+  return line;
+}
+function exportGroups(l, items) {
+  const by = (key, label, order) => {
+    const m = new Map();
+    for (const i of items) { const k = key(i); if (!m.has(k)) m.set(k, []); m.get(k).push(i); }
+    return [...m.entries()].sort((a, b) => (order ? order(a[0], b[0]) : 0)).map(([k, v]) => [label(k), v]);
+  };
+  if (l.type === 'shopping') return by((i) => i.category || 'Other', (k) => k, (a, b) => (AISLES.indexOf(a) + 99 * (AISLES.indexOf(a) < 0)) - (AISLES.indexOf(b) + 99 * (AISLES.indexOf(b) < 0)));
+  if (l.type === 'christmas') return by((i) => i.data?.for || 'unsorted', (k) => (k === 'unsorted' ? 'Not decided yet' : `For ${forLabel(k)}`), (a, b) => (a === 'unsorted') - (b === 'unsorted'));
+  if (l.type === 'packing') return by((i) => i.data?.bag || 'shared', (k) => (member(k) ? `${member(k).name}’s bag` : 'Shared'), (a, b) => (a === 'shared') - (b === 'shared'));
+  return [[null, items]];
+}
+function exportText(l, s) {
+  const items = exportItems(l, s);
+  const lines = [`*${l.title}*`];
+  if (!items.length) return lines.concat('', '(nothing to send)').join('\n');
+  const groups = exportGroups(l, items);
+  for (const [label, rows] of groups) {
+    lines.push('');
+    if (label && groups.length > 1) lines.push(`*${label}*`);
+    for (const i of rows) lines.push(exportLine(l, i, s));
+  }
+  if (l.type === 'christmas' && s.prices) { const tot = items.reduce((n, i) => n + (+i.data?.price || 0), 0); if (tot) lines.push('', `Total ${money(tot)}`); }
+  return lines.join('\n');
+}
+function exportSheet(s) {
+  const l = getList(s.listId);
+  const gift = l.type === 'christmas';
+  const pool = exportPool(l);
+  const nOpen = pool.filter((i) => exportOpen(l, i)).length;
+  const modes = gift ? [['open', `Still to buy · ${nOpen}`], ['all', `All · ${pool.length}`], ['pick', 'Choose']] : [['open', `Still to do · ${nOpen}`], ['all', `All · ${pool.length}`], ['pick', 'Choose']];
+  const text = exportText(l, s);
+  const n = exportItems(l, s).length;
+  let html = head(`Send “${esc(l.title)}”`, '<button class="txt" data-a="closeSheet">Close</button>', '<span></span>');
+  html += `<div class="seg">${modes.map(([k, t]) => `<button class="${s.mode === k ? 'on' : ''}" data-a="exMode" data-v="${k}">${t}</button>`).join('')}</div>`;
+  if (gift) html += `<p class="hint" style="margin:6px 4px 0">${s.mode === 'open' ? 'Leaves out anything already bought or wrapped.' : s.mode === 'all' ? 'Includes bought things, marked “bought ✓”.' : 'Tick exactly what to send.'} Who’s buying is never included.</p>
+    <div class="group" style="margin-top:10px">
+      <div class="row tap" data-a="exOpt" data-k="prices"><div class="row-main"><div class="row-title">Include prices</div></div><span class="switch ${s.prices ? 'on' : ''}"></span></div>
+      <div class="row tap" data-a="exOpt" data-k="links"><div class="row-main"><div class="row-title">Include shop links</div></div><span class="switch ${s.links ? 'on' : ''}"></span></div></div>`;
+  if (s.mode === 'pick') {
+    const allOn = pool.length && pool.every((i) => s.sel[i.id]);
+    html += `<div class="section-label"><span>${n} of ${pool.length} chosen</span><span><button data-a="exPickOpen">${gift ? 'Not bought' : 'Not done'}</button> · <button data-a="exPickAll">${allOn ? 'None' : 'All'}</button></span></div>
+      <div class="group">${pool.map((i) => `<div class="row tap" data-a="exSel" data-id="${i.id}"><span class="check ${s.sel[i.id] ? 'on' : ''}" style="--c:${listColour(l)};pointer-events:none"></span><div class="row-main"><div class="row-title">${esc(i.text)}</div>${!exportOpen(l, i) ? `<div class="row-meta"><span class="pill ${gift ? 'blue' : ''}">${gift ? GIFT_STATUS[giftState(i.id)] : 'Done'}</span></div>` : ''}</div></div>`).join('')}</div>`;
+  }
+  html += `<div class="section-label"><span>Message</span><button data-a="exCopy">Copy</button></div>
+    <pre class="ex-preview">${esc(text)}</pre>
+    <div class="ex-btns">
+      <button class="btn ex-wa" data-a="exWhatsApp" ${n ? '' : 'disabled'}>Send on WhatsApp</button>
+      ${navigator.share ? `<button class="btn secondary" data-a="exShare" ${n ? '' : 'disabled'}>Share…</button>` : ''}
+    </div>
+    <p class="hint">WhatsApp opens with the message ready — pick who to send it to.</p>`;
+  return html;
+}
 /* ============================================================
    Sheets
    ============================================================ */
@@ -2203,6 +2293,7 @@ function sheetHtml(s) {
     case 'newList': return newListSheet(s);
     case 'share': return shareSheet(s);
     case 'listMenu': return listMenuSheet(s);
+    case 'export': return exportSheet(s);
     case 'item': return itemSheet(s);
     case 'meal': return mealSheet(s);
     case 'notice': return noticeSheet(s);
@@ -2998,6 +3089,15 @@ const A = {
     await del('list_access', { list_id: l.id, member: S.me });
   },
   listMenu: (el) => openSheet({ kind: 'listMenu', id: el.dataset.id }),
+  exportList: (el) => openSheet({ kind: 'export', listId: el.dataset.id, mode: 'open', sel: {}, prices: true, links: true }),
+  exMode: (el) => { const s = topSheet(); s.mode = el.dataset.v; if (s.mode === 'pick' && !Object.keys(s.sel).length) { const l = getList(s.listId); exportPool(l).forEach((i) => { s.sel[i.id] = exportOpen(l, i); }); } renderSheets(true); },
+  exOpt: (el) => { const s = topSheet(); s[el.dataset.k] = !s[el.dataset.k]; renderSheets(true); },
+  exSel: (el) => { const s = topSheet(); s.sel[el.dataset.id] = !s.sel[el.dataset.id]; renderSheets(true); },
+  exPickAll: () => { const s = topSheet(), pool = exportPool(getList(s.listId)); const on = !pool.every((i) => s.sel[i.id]); pool.forEach((i) => { s.sel[i.id] = on; }); renderSheets(true); },
+  exPickOpen: () => { const s = topSheet(), l = getList(s.listId); exportPool(l).forEach((i) => { s.sel[i.id] = exportOpen(l, i); }); renderSheets(true); },
+  exCopy: async () => { const s = topSheet(); try { await navigator.clipboard.writeText(exportText(getList(s.listId), s)); toast('Copied — paste it anywhere'); } catch { toast('Couldn’t copy'); } },
+  exWhatsApp: () => { const s = topSheet(); window.open(`https://wa.me/?text=${encodeURIComponent(exportText(getList(s.listId), s))}`, '_blank', 'noopener'); },
+  exShare: async () => { const s = topSheet(), l = getList(s.listId); try { await navigator.share({ title: l.title, text: exportText(l, s) }); } catch { /* cancelled */ } },
   listColour: (el) => upd('lists', { id: el.dataset.id }, { colour: el.dataset.c }),
   slotToggle: (el) => {
     const l = getList(el.dataset.id);
