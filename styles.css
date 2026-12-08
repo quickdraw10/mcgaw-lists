@@ -1126,3 +1126,6 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .b-sug-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .b-sug-btns .btn { width: auto; flex: 1 1 auto; padding: 10px 12px; font-size: 15px; }
 .b-link { padding: 6px 8px; display: inline-grid; place-items: center; }
+.b-now { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; font-size: 13px; color: var(--label2); }
+.b-now b { color: var(--label); } .b-now b.neg { color: var(--red); }
+.b-actual small { display: block; font-size: 12px; margin-top: 1px; }

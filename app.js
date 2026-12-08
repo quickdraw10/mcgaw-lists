@@ -4244,6 +4244,50 @@ function bTotals(month, acc, onlyIncluded = true) {
   }
   return { in: tIn, out: tOut, save: tSave, left: n2(tIn - tOut - tSave) };
 }
+// "Everyday extras": a budget item for the usual spending that isn't planned item by item.
+// Statement spending that isn't in the budget uses it up first, so it's never counted twice.
+const EXTRAS_CAT = 'Everyday extras';
+const isExtrasRule = (r) => r && r.category === EXTRAS_CAT && r.kind === 'out';
+function extrasAllowance(month, acc) {
+  return n2(bRows(month).filter((e) => e.included && e.rule && isExtrasRule(e.rule) && (!acc || e.account_id === acc)).reduce((s, e) => s + e.amount, 0));
+}
+// Average spending not in the budget over the last few complete months that have statements
+function avgExtra(month, acc) {
+  const cur = monthKey(new Date());
+  const months = [...new Set(bTxns().filter((t) => !acc || t.account_id === acc).map(txMonth))].filter((m) => m < month && m < cur).sort().slice(-6);
+  if (!months.length) return null;
+  const tot = months.reduce((s, m) => s + actualFor(m, acc).unplannedTotal, 0);
+  return { avg: n2(tot / months.length), n: months.length };
+}
+// What a planned item will really come to this month, once statements show what's been paid
+function bExpected(e, month) {
+  if (!e.rule && !e.entry) return e.amount;
+  const ts = e.rule ? bTxns().filter((t) => t.matched_rule === e.rule.id && !t.ignored && txMonth(t) === month && (t.amount < 0 ? t.account_id === e.rule.account_id : true))
+    : bTxns().filter((t) => t.matched_entry === e.entry.id && !t.ignored);
+  if (!ts.length) return e.amount;
+  const paid = n2(ts.reduce((s, t) => s + Math.abs(t.amount), 0));
+  return (e.count || 1) <= 1 ? paid : Math.max(paid, e.amount); // weekly ones may still have payments to come
+}
+// End-of-month position: the budget, corrected by what the statements show (actual amounts, extra spending, extra income)
+function bForecast(month, acc) {
+  const ts = bTxns().filter((t) => txMonth(t) === month && !t.ignored && (!acc || t.account_id === acc));
+  if (!ts.length) return null;
+  const rs = bRows(month).filter((e) => e.included).map((e) => ({ ...e, amount: bExpected(e, month) }));
+  const sum = (f) => n2(rs.filter(f).reduce((s, e) => s + e.amount, 0));
+  let tIn, tOut, tSave;
+  if (!acc) { tIn = sum((e) => e.kind === 'in'); tOut = sum((e) => e.kind === 'out'); tSave = sum((e) => e.kind === 'save'); }
+  else {
+    tIn = sum((e) => (e.kind === 'in' && e.account_id === acc) || ((e.kind === 'transfer' || e.kind === 'save') && e.to_account_id === acc));
+    tOut = sum((e) => (e.kind === 'out' && e.account_id === acc) || (e.kind === 'transfer' && e.account_id === acc));
+    tSave = sum((e) => e.kind === 'save' && e.account_id === acc);
+  }
+  const a = actualFor(month, acc);
+  const extraIn = n2(a.ts.filter((t) => t.amount > 0 && !inBudget(t) && !isInternal(t)).reduce((s, t) => s + t.amount, 0));
+  const allowance = extrasAllowance(month, acc);
+  const over = n2(Math.max(0, a.unplannedTotal - allowance));
+  const out = n2(tOut + over), inn = n2(tIn + extraIn);
+  return { in: inn, out, save: tSave, extra: over, allowance, extraIn, left: n2(inn - out - tSave), nowIn: a.inn, nowOut: a.out, now: n2(a.inn - a.out) };
+}
 function bFirstMonth() {
   const ks = [...bRules().map((r) => monthKey(parseYmd(r.start_date))), ...S.data.budget_entries.map((e) => e.month)];
   return ks.length ? ks.sort()[0] : null;
@@ -4328,9 +4372,13 @@ function budgetView() {
     sections += `<div class="section-label"><span>${B_KINDS[k]}${rows.length ? ` · ${gbp(tot)}` : ''}</span><button data-a="bNew" data-kind="${k}">+ Add</button></div>
       ${rows.length ? `<div class="group">${rows.map((e) => budgetRow(e, acc)).join('')}</div>` : ''}`;
   }
+  const f = bForecast(m, acc);
+  const end = f || t;
   const summary = `<div class="b-summary">
-      <div class="b-left ${t.left < 0 ? 'neg' : ''}"><span>${acc ? esc(bAccount(acc).name) + ' · ' : ''}Left over</span><b>${gbp(t.left)}</b></div>
-      <div class="b-grid"><div><span>In</span><b class="in">${gbp(t.in)}</b></div><div><span>Out</span><b>${gbp(t.out)}</b></div><div><span>Savings</span><b>${gbp(t.save)}</b></div></div>
+      <div class="b-left ${end.left < 0 ? 'neg' : ''}"><span>${acc ? esc(bAccount(acc).name) + ' · ' : ''}Left at the end of the month</span><b>${gbp(end.left)}</b></div>
+      ${f ? `<div class="b-now"><span>So far: in <b>${gbp(f.nowIn)}</b> · out <b>${gbp(f.nowOut)}</b> · <b class="${f.now < 0 ? 'neg' : ''}">${f.now < 0 ? '−' : ''}${gbp(Math.abs(f.now))}</b> ${f.now < 0 ? 'down' : 'up'}</span><span>${Math.abs(f.left - t.left) >= 0.01 ? `Budget said ${gbp(t.left)} · ${f.left > t.left ? `${gbp(f.left - t.left)} better` : `${gbp(t.left - f.left)} worse`} after real amounts${f.extra ? ` and ${gbp(f.extra)} extra spending` : ''}` : 'On track with the budget'}</span></div>` : ''}
+      <div class="b-grid"><div><span>In</span><b class="in">${gbp(end.in)}</b></div><div><span>Out</span><b>${gbp(end.out)}</b></div><div><span>Savings</span><b>${gbp(end.save)}</b></div></div>
+      ${f ? '<div class="b-diff" style="margin-top:4px">After everything still to come this month, using real amounts where they’ve been paid</div>' : ''}
       ${diff ? `<div class="b-diff">Unticked this month: ${diff > 0 ? `you’d save ${gbp(diff)}` : `${gbp(-diff)} less coming in`}</div>` : '<div class="b-diff">Untick anything to see the difference this month</div>'}
     </div>`;
   const perAcc = !acc && accs.length > 1 ? `<div class="section-label">By account</div><div class="group">${accs.map((a) => { const x = bTotals(m, a.id); return `<div class="row tap" data-a="bAcc" data-v="${a.id}"><span class="acc-swatch" style="--c:${a.colour || '#8E8E93'}"></span><div class="row-main"><div class="row-title">${esc(a.name)}</div><div class="row-sub">In ${gbp(x.in)} · Out ${gbp(x.out)}${x.save ? ` · Saved ${gbp(x.save)}` : ''}</div></div><span class="b-amt ${x.left < 0 ? 'neg' : ''}">${gbp(x.left)}</span></div>`; }).join('')}</div>` : '';
@@ -4767,7 +4815,7 @@ function planCands(t) {
   const out = [];
   const sides = (x) => (t.amount < 0 ? x.account_id === t.account_id && ['out', 'save', 'transfer'].includes(x.kind) : (x.kind === 'in' && x.account_id === t.account_id) || (['save', 'transfer'].includes(x.kind) && x.to_account_id === t.account_id));
   for (const r of bRules()) {
-    if (!sides(r)) continue;
+    if (!sides(r) || isExtrasRule(r)) continue;
     const dates = [...ruleDates(r, addMonths(mk, -1)), ...ruleDates(r, mk), ...ruleDates(r, addMonths(mk, 1))];
     if (!dates.length) continue;
     const near = Math.min(...dates.map((x) => Math.abs(dayDiff(x, d))));
@@ -4820,6 +4868,11 @@ const txMonth = (t) => t.date.slice(0, 7) + '-01';
 const normDesc = (s) => String(s).toUpperCase().replace(/[*#/\\.,:;'"()-]/g, ' ').replace(/\S*\d\S*/g, ' ').replace(/\b(CD|CARD|POS|DD|SO|BGC|FPI|FPO|TFR|VIS|ON|GBR|GB|UK|LTD)\b/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
 function ruleStatus(row, month) {
   if (!row.rule && !row.entry) return null;
+  if (row.rule && isExtrasRule(row.rule)) {
+    if (!bTxns().some((t) => txMonth(t) === month && t.account_id === row.account_id)) return null;
+    const used = actualFor(month, row.account_id).unplannedTotal;
+    return `<span class="pill ${used > row.amount + 0.005 ? 'red' : 'green'}">${gbp(used)} used${used > row.amount + 0.005 ? ` · ${gbp(used - row.amount)} over` : ''}</span>`;
+  }
   const ts = row.rule ? bTxns().filter((t) => t.matched_rule === row.rule.id && !t.ignored && txMonth(t) === month && (t.amount < 0 ? t.account_id === row.rule.account_id : true))
     : bTxns().filter((t) => t.matched_entry === row.entry.id && !t.ignored);
   const acc = (row.rule || row.entry).account_id;
@@ -4930,7 +4983,7 @@ const linkLabel = (k) => { if (k.startsWith('r:')) { const r = bRule(k.slice(2))
 function linkOptions(t) {
   const mk = txMonth(t);
   const sideOk = (x) => (t.amount < 0 ? x.account_id === t.account_id && x.kind !== 'in' : (x.kind === 'in' && x.account_id === t.account_id) || x.to_account_id === t.account_id);
-  const rules = bRules().filter((r) => sideOk(r) && (!r.end_date || r.end_date >= `${mk}-01`)).map((r) => 'r:' + r.id);
+  const rules = bRules().filter((r) => sideOk(r) && (!r.end_date || r.end_date >= mk)).map((r) => 'r:' + r.id);
   const ones = (S.data.budget_entries || []).filter((e) => !e.rule_id && sideOk(e) && [addMonths(mk, -1), mk, addMonths(mk, 1)].includes(e.month)).map((e) => 'e:' + e.id);
   return [...rules, ...ones];
 }
@@ -4976,7 +5029,7 @@ async function linkTxn(t, k) {
 }
 // From next month, a regular payment's amount changes: end this one and carry on with a copy at the new amount
 async function changeRuleFrom(r, month, amount) {
-  const first = `${month}-01`;
+  const first = month.slice(0, 7) + "-01";
   if (r.start_date >= first) return upd('budget_recurring', { id: r.id }, { amount });
   const last = ymd(addDays(parseYmd(first), -1));
   const nextDate = ruleDates(r, month)[0] || ruleDates(r, addMonths(month, 1))[0];
@@ -5014,8 +5067,16 @@ function statementSection(month, acc) {
     <div class="b-actual">
       <div><span>Budgeted spend</span><b>${gbp(planned)}</b></div>
       <div><span>Real spend</span><b class="${over > 0.005 ? 'warn' : ''}">${gbp(a.out)}</b></div>
-      <div><span>Additional spend</span><b class="${a.unplannedTotal ? 'warn' : ''}">${gbp(a.unplannedTotal)}</b></div>
+      <div><span>Additional spend</span><b class="${a.unplannedTotal > extrasAllowance(month, acc) + 0.005 ? 'warn' : ''}">${gbp(a.unplannedTotal)}</b>${extrasAllowance(month, acc) ? `<small class="muted">of ${gbp(extrasAllowance(month, acc))} extras</small>` : ''}</div>
     </div>
+    ${(() => {
+      const av = avgExtra(month, acc), al = extrasAllowance(month, acc);
+      if (!av || av.avg < 5) return '';
+      const rule = bRules().find((r) => isExtrasRule(r) && (!acc || r.account_id === acc) && (!r.end_date || r.end_date >= today()));
+      if (!rule) return `<div class="b-suggest" style="margin:8px 0 4px"><b>On average ${gbp(av.avg)} a month goes on things not in the budget</b> (last ${av.n} month${av.n === 1 ? '' : 's'}). Add it as a budget item so the end-of-month figure allows for it?<div class="b-sug-btns"><button class="btn" data-a="bAddExtras" data-v="${Math.round(av.avg)}">Add “Everyday extras” · ${gbp(Math.round(av.avg))} a month</button></div></div>`;
+      if (Math.abs(av.avg - rule.amount) / (rule.amount || 1) > 0.1) return `<div class="b-suggest" style="margin:8px 0 4px">Your average extra spending is now <b>${gbp(av.avg)}</b> a month (last ${av.n}); “${esc(rule.name)}” is ${gbp(rule.amount)}.<div class="b-sug-btns"><button class="btn secondary" data-a="bFixExtras" data-id="${rule.id}" data-v="${Math.round(av.avg)}">Change it to ${gbp(Math.round(av.avg))} from ${monthLabel(addMonths(monthKey(new Date()), 1))}</button></div></div>`;
+      return al ? `<p class="hint" style="margin-top:2px">Average extra spending ${gbp(av.avg)} a month — your extras budget covers it.</p>` : '';
+    })()}
     <p class="hint">${over > 0.005 ? `${gbp(over)} more than budgeted` : over < -0.005 ? `${gbp(-over)} under budget so far` : 'Right on budget'} · money in ${gbp(a.inn)} (from outside only). ${a.moved ? `${gbp(a.moved)} moved between your own accounts isn’t counted as spending or income.` : 'Money moved between your own accounts isn’t counted.'}</p>
     ${a.unknown.length || a.maybe.length ? `<button class="b-check" data-a="bReview"><span>⚠️</span><div><b>${[a.unknown.length ? `${a.unknown.length} account${a.unknown.length === 1 ? '' : 's'} to confirm` : '', a.maybe.length ? `${a.maybe.length} payment${a.maybe.length === 1 ? '' : 's'} that might already be in the budget` : ''].filter(Boolean).join(' · ')}</b><small>Check these so the totals are right</small></div>${icon('chevR', 16, 2.4)}</button>` : '<p class="hint" style="margin-top:0">✓ Everything on the statements is accounted for.</p>'}
     ${all.length ? `<div class="section-label"><span>Not in your budget · ${a.unplanned.length} · ${gbp(a.unplannedTotal)}</span>${all.length > 10 ? `<button data-a="toggleUi" data-k="unplannedAll">${showAll ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}</div>
@@ -5186,6 +5247,13 @@ Object.assign(A, {
     renderSheets(true);
   },
   bLink: (el) => openSheet({ kind: 'bLink', id: el.dataset.id }),
+  bAddExtras: async (el) => {
+    const acc = ui('bAcc', null) || (() => { const c = {}; bTxns().filter((t) => t.amount < 0 && !inBudget(t)).forEach((t) => { c[t.account_id] = (c[t.account_id] || 0) - t.amount; }); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || bAccounts()[0]?.id; })();
+    const start = monthKey(new Date());
+    await ins('budget_recurring', { id: uid(), kind: 'out', name: 'Everyday extras', amount: +el.dataset.v, account_id: acc, category: EXTRAS_CAT, freq: 'monthly', day: 28, start_date: start, note: 'Spending that isn’t planned item by item. Statement spending not in the budget uses this up first.', created_by: S.me, created_at: new Date().toISOString() });
+    render(); toast('Added “Everyday extras” to the budget');
+  },
+  bFixExtras: async (el) => { const r = bRule(el.dataset.id); await changeRuleFrom(r, addMonths(monthKey(new Date()), 1), +el.dataset.v); render(); toast('Extras budget updated'); },
   bReview: () => openSheet({ kind: 'bReview' }),
   bLinkTo: async (el) => { const s = topSheet(), t = bTxns().find((x) => x.id === s.id); s.noSuggest = false; await linkTxn(t, el.dataset.k); renderSheets(true); render(); },
   bExtra: async () => { const s = topSheet(), t = bTxns().find((x) => x.id === s.id); await markChecked(t, !isChecked(t)); S.sheets.pop(); renderSheets(true); render(); toast(isChecked(t) ? 'Marked as extra spending' : 'Unmarked'); },

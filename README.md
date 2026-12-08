@@ -187,3 +187,7 @@ Setup: Edge Functions → new function `scan` → paste `supabase/functions/scan
 - **Own-account transfers** aren't spending or income: anything linked to a transfer/saving, sent to an account you've confirmed is yours, naming one of your accounts, or matched by the same amount going into another of your accounts within 3 days.
 - **Accounts we don't recognise**: transfers to a sort code/account number or name you haven't seen are listed on import and in "Check the statements" — say which account it is, add it, or mark it as a person/business.
 Setup: run `supabase/budget-trust.sql`.
+
+## Budget: end of the month
+- The top figure is **Left at the end of the month**: the budget, corrected by the statements — real amounts for things already paid (a monthly bill that came in at £205 instead of £210 counts as £205), extra spending so far, and any extra money in. Underneath: what's come in and gone out so far, and how it compares with the plan.
+- **Average extra spending**: once there are a couple of months of statements, the app works out the average spent on things not in the budget and offers to add it as an **Everyday extras** item. Spending that isn't in the budget then uses that up first, so it's never counted twice; only spending beyond it lowers the end-of-month figure. If the average drifts by more than 10%, it suggests updating it.
