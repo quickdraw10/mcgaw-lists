@@ -1118,3 +1118,11 @@ select option:checked { background-color: var(--accent); color: #fff; }
 /* Count / leave out, at the end of each statement line */
 .switch.sm { transform: scale(.8); transform-origin: right center; margin-left: 4px; flex: none; }
 .row.tx-out .row-title, .row.tx-out .b-amt { opacity: .45; text-decoration: line-through; }
+/* Budget checks */
+.b-link { flex: none; margin-left: 8px; padding: 5px 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; }
+.b-check { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin: 4px 0 6px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, #FF9500 14%, var(--card)); color: var(--label); font: inherit; }
+.b-check span { font-size: 22px; } .b-check div { flex: 1; } .b-check b { display: block; font-size: 15px; } .b-check small { color: var(--label2); font-size: 13px; }
+.b-suggest { margin-top: 14px; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 10%, var(--card)); font-size: 15px; }
+.b-sug-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+.b-sug-btns .btn { width: auto; flex: 1 1 auto; padding: 10px 12px; font-size: 15px; }
+.b-link { padding: 6px 8px; display: inline-grid; place-items: center; }

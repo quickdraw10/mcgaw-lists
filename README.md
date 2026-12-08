@@ -181,3 +181,9 @@ Setup: Edge Functions → new function `scan` → paste `supabase/functions/scan
 - **Repeat** (when adding, or in the task): every day, week, 2 weeks or month. When it's done it comes back the day before it's next due (daily ones on the day), with everyone's ticks cleared.
 - Optional: run `supabase/repeats.sql` so repeats come back on time even if nobody opens the app.
 - Gift lists: when adding, choose who's buying it and a buy-by date.
+
+## Budget: statements you can trust
+- **Link** (🔗) on any statement line: pick the budget item it really is. The statement's name is remembered, so it matches by itself next time. If the amount differs, update the budget for just that month, from next month on, or both. Or mark it "extra spending" so it stops being flagged.
+- **Own-account transfers** aren't spending or income: anything linked to a transfer/saving, sent to an account you've confirmed is yours, naming one of your accounts, or matched by the same amount going into another of your accounts within 3 days.
+- **Accounts we don't recognise**: transfers to a sort code/account number or name you haven't seen are listed on import and in "Check the statements" — say which account it is, add it, or mark it as a person/business.
+Setup: run `supabase/budget-trust.sql`.

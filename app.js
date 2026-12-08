@@ -28,6 +28,7 @@ const IC = {
   chevR: '<path d="m9.5 6 6 6-6 6"/>',
   chevL: '<path d="m14.5 6-6 6 6 6"/>',
   people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.8 14.6c2.4-.4 4.2 1.1 4.7 4.4"/>',
+  link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
   send: '<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12.5v6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 2-2v-6"/>',
   more: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
   grip: '<path d="M5 9h14M5 15h14"/>',
@@ -265,7 +266,7 @@ const sortItems = (a, b) => a.position - b.position;
    ============================================================ */
 const TABLES = ['members', 'lists', 'list_access', 'items', 'meal_slots', 'meal_presence', 'notifications'];
 // Added in the November update — the app keeps working if they're not set up yet
-const OPTIONAL = ['gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions'];
+const OPTIONAL = ['gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions', 'budget_refs'];
 
 class SupaStore {
   constructor() {
@@ -703,6 +704,7 @@ function route() {
 const go = (hash) => { location.hash = hash; };
 
 function render() {
+  if (typeof OWN_MEMO !== 'undefined') OWN_MEMO = new Map();
   const app = $('#view');
   if (!S.me) { renderSheets(); return; }
   if (DRAG.active) { DRAG.pending = true; return; }
@@ -2268,6 +2270,7 @@ function exportSheet(s) {
 function openSheet(s) { S.sheets.push({ ...s, fresh: true }); renderSheets(true); }
 function closeSheet() { S.sheets.pop(); renderSheets(true); render(); }
 function renderSheets(force) {
+  if (typeof OWN_MEMO !== 'undefined') OWN_MEMO = new Map();
   const host = $('#sheets');
   const ae = document.activeElement;
   if (!force && ae && host.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; // don't disturb typing
@@ -2321,6 +2324,8 @@ function sheetHtml(s) {
     case 'bAccounts': return budgetAccountsSheet(s);
     case 'bImport': return importSheetB(s);
     case 'bTxn': return txnSheet(s);
+    case 'bLink': return linkSheet(s);
+    case 'bReview': return reviewSheet(s);
   }
   return '';
 }
@@ -4768,8 +4773,10 @@ function planCands(t) {
     const near = Math.min(...dates.map((x) => Math.abs(dayDiff(x, d))));
     const diff = Math.abs(Math.abs(t.amount) - r.amount), rel = r.amount ? diff / r.amount : 1;
     const nameHit = tokensOf(r.name).some((w) => desc.includes(w));
+    const alias = (r.aliases || []).includes(normDesc(t.description));
     let score = 0;
-    if (diff < 0.01 && near <= 5) score = 3;
+    if (alias && near <= 12 && rel <= 0.6) score = 2.8;
+    else if (diff < 0.01 && near <= 5) score = 3;
     else if (nameHit && near <= 7 && rel <= 0.3) score = 2.5;
     else if (nameHit && near <= 10) score = 1.5;
     else if (rel <= 0.02 && near <= 3) score = 1.2;
@@ -4831,12 +4838,160 @@ function ruleStatus(row, month) {
 }
 function actualFor(month, acc) {
   const ts = bTxns().filter((t) => txMonth(t) === month && !t.ignored && (!acc || t.account_id === acc));
-  const between = (t) => { const r = (t.matched_rule && bRule(t.matched_rule)) || (t.matched_entry && (S.data.budget_entries || []).find((e) => e.id === t.matched_entry)); return r && (r.kind === 'transfer' || r.kind === 'save'); };
-  const out = n2(-ts.filter((t) => t.amount < 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
-  const inn = n2(ts.filter((t) => t.amount > 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
-  const unplanned = ts.filter((t) => t.amount < 0 && !inBudget(t)).sort((a, b) => a.amount - b.amount);
+  const own = new Set(ts.filter(isInternal).map((t) => t.id));
+  const out = n2(-ts.filter((t) => t.amount < 0 && !own.has(t.id)).reduce((s, t) => s + t.amount, 0));
+  const inn = n2(ts.filter((t) => t.amount > 0 && !own.has(t.id)).reduce((s, t) => s + t.amount, 0));
+  const moved = n2(ts.filter((t) => own.has(t.id) && t.amount < 0).reduce((s, t) => s - t.amount, 0));
+  const unplanned = ts.filter((t) => t.amount < 0 && !inBudget(t) && !own.has(t.id)).sort((a, b) => a.amount - b.amount);
   const leftOut = bTxns().filter((t) => txMonth(t) === month && t.ignored && t.amount < 0 && !inBudget(t) && (!acc || t.account_id === acc)).sort((a, b) => a.amount - b.amount);
-  return { ts, out, inn, unplanned, leftOut, unplannedTotal: n2(-unplanned.reduce((s, t) => s + t.amount, 0)) };
+  const maybe = unplanned.filter((t) => !isChecked(t) && planCands(t).some((c) => c.score >= 0.5));
+  return { ts, out, inn, moved, maybe, unknown: unknownRefs(ts), unplanned, leftOut, unplannedTotal: n2(-unplanned.reduce((s, t) => s + t.amount, 0)) };
+}
+/* ---------- Budget you can trust: own-account transfers, unknown accounts, linking ---------- */
+const bRefs = () => S.data.budget_refs || [];
+// Lines someone has confirmed are extra spending (so they stop being flagged)
+const CHECKED_LOCAL = (() => { try { return new Set(JSON.parse(localStorage.getItem('mcgaw-checked') || '[]')); } catch { return new Set(); } })();
+const isChecked = (t) => !!t.checked || CHECKED_LOCAL.has(t.id);
+async function markChecked(t, on = true) {
+  try { await upd('budget_transactions', { id: t.id }, { checked: on }); }
+  catch { if (on) CHECKED_LOCAL.add(t.id); else CHECKED_LOCAL.delete(t.id); try { localStorage.setItem('mcgaw-checked', JSON.stringify([...CHECKED_LOCAL])); } catch { /* */ } }
+}
+const TRANSFER_RE = /\b(TFR|TRF|TRANSFER|TRANS|FPO|FPI|FASTER PAYMENT|FASTER PYMT|STANDING ORDER|S\/O|BILL PAYMENT|BP|MOBILE PYMT|ONLINE PAYMENT|INTERNAL)\b/i;
+// The bit of a description that identifies the other account: a sort code + account number, or the name after a transfer word
+function refOf(desc) {
+  const s = String(desc || '').toUpperCase();
+  const sc = s.match(/\b(\d{2})[- ]?(\d{2})[- ]?(\d{2})\s*[,/ ]?\s*(\d{8})\b/);
+  if (sc) return `${sc[1]}-${sc[2]}-${sc[3]} ${sc[4]}`;
+  if (!TRANSFER_RE.test(s)) return null;
+  const rest = s.replace(TRANSFER_RE, ' ').replace(/\b(TO|FROM|REF|REFERENCE|VIA|MOBILE|APP|ONLINE|BANKING|PAYMENT|PYMT)\b/g, ' ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b\d{1,6}\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return rest.length >= 3 ? rest.slice(0, 30) : null;
+}
+const refRow = (ref) => bRefs().find((r) => r.ref === ref);
+// The other account, if this transaction moves money between our own accounts
+function ownCounterpart(t) {
+  const r = (t.matched_rule && bRule(t.matched_rule)) || (t.matched_entry && (S.data.budget_entries || []).find((e) => e.id === t.matched_entry));
+  if (r && (r.kind === 'transfer' || r.kind === 'save')) return r.kind === 'save' ? 'pot' : (t.amount < 0 ? r.to_account_id : r.account_id) || 'own';
+  const ref = refOf(t.description), known = ref && refRow(ref);
+  if (known?.kind === 'own') return known.account_id || 'own';
+  if (known?.kind === 'external') return null;
+  const up = String(t.description || '').toUpperCase();
+  const named = bAccounts().find((a) => a.id !== t.account_id && a.name.length >= 4 && up.includes(a.name.toUpperCase().replace(/’/g, "'")));
+  if (named && TRANSFER_RE.test(up)) return named.id;
+  // The same amount going out of one of our accounts and into another within 3 days
+  const d = parseYmd(t.date);
+  const pair = bTxns().find((x) => x.id !== t.id && x.account_id !== t.account_id && Math.abs(x.amount + t.amount) < 0.005 && Math.abs(dayDiff(parseYmd(x.date), d)) <= 3);
+  return pair ? pair.account_id : null;
+}
+var OWN_MEMO = new Map();
+const isInternal = (t) => { if (!OWN_MEMO.has(t.id) || !t.id) { const v = !!ownCounterpart(t); if (!t.id || String(t.id).startsWith('n')) return v; OWN_MEMO.set(t.id, v); } return OWN_MEMO.get(t.id); };
+// References that look like another account we haven't been told about
+function unknownRefs(ts) {
+  const m = new Map();
+  for (const t of ts) {
+    if (inBudget(t) || t.ignored) continue;
+    const ref = refOf(t.description);
+    if (!ref || refRow(ref) || isInternal(t)) continue;
+    const g = m.get(ref) || { ref, n: 0, out: 0, in: 0, sample: t.description, ids: [] };
+    g.n++; g.ids.push(t.id); if (t.amount < 0) g.out -= t.amount; else g.in += t.amount;
+    m.set(ref, g);
+  }
+  return [...m.values()].sort((a, b) => b.out + b.in - (a.out + a.in));
+}
+async function setRef(ref, kind, account_id) {
+  const row = { ref, kind, account_id: account_id || null, created_at: new Date().toISOString() };
+  if (refRow(ref)) await upd('budget_refs', { ref }, row); else await ins('budget_refs', row);
+}
+function refPicker(g, i, cur, change = 'bRefPick') {
+  return `<select class="imp-sel ${cur ? 'on' : ''}" data-change="${change}" data-ref="${esc(g.ref)}" data-i="${i}">
+    <option value="">Not sure yet</option>
+    <optgroup label="It’s one of ours">${bAccounts().map((a) => `<option value="own:${a.id}" ${cur === 'own:' + a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="new" ${cur === 'new' ? 'selected' : ''}>+ Add it as a new account</option></optgroup>
+    <option value="external" ${cur === 'external' ? 'selected' : ''}>Not ours — a person or business</option></select>`;
+}
+function refCard(g, i, cur, change) {
+  return `<div class="row imp-row"><div class="row-main" style="cursor:default"><div class="row-title" style="font-size:15px">${esc(g.ref)}</div>
+    <div class="row-meta"><span>${g.n} payment${g.n === 1 ? '' : 's'}</span>${g.out ? `<span>out ${gbp(g.out)}</span>` : ''}${g.in ? `<span style="color:var(--ok-green)">in ${gbp(g.in)}</span>` : ''}</div>
+    <div class="hint" style="margin:2px 0 0;padding:0">e.g. “${esc(g.sample)}”</div>${refPicker(g, i, cur, change)}</div></div>`;
+}
+async function applyRefChoice(g, v) {
+  if (!v) return;
+  if (v === 'external') return setRef(g.ref, 'external');
+  let acc = v.startsWith('own:') ? v.slice(4) : null;
+  if (v === 'new') {
+    const name = g.ref.replace(/\b\w/g, (c) => c).slice(0, 40);
+    acc = uid();
+    await ins('budget_accounts', { id: acc, name: name.charAt(0) + name.slice(1).toLowerCase(), colour: ACC_COLOURS[bAccounts().length % ACC_COLOURS.length], sort: Date.now() / 1000, created_at: new Date().toISOString() });
+    toast('Account added — rename it in Accounts & pots if you like');
+  }
+  return setRef(g.ref, 'own', acc);
+}
+
+/* Linking a statement line to the budget, and keeping the budget honest */
+const linkLabel = (k) => { if (k.startsWith('r:')) { const r = bRule(k.slice(2)); return r ? `${r.name} · ${gbp(r.amount)} ${freqText(r).toLowerCase()}` : ''; } const e = (S.data.budget_entries || []).find((x) => x.id === k.slice(2)); return e ? `${e.name} · ${gbp(e.amount)} one-off (${monthLabel(e.month, true)})` : ''; };
+function linkOptions(t) {
+  const mk = txMonth(t);
+  const sideOk = (x) => (t.amount < 0 ? x.account_id === t.account_id && x.kind !== 'in' : (x.kind === 'in' && x.account_id === t.account_id) || x.to_account_id === t.account_id);
+  const rules = bRules().filter((r) => sideOk(r) && (!r.end_date || r.end_date >= `${mk}-01`)).map((r) => 'r:' + r.id);
+  const ones = (S.data.budget_entries || []).filter((e) => !e.rule_id && sideOk(e) && [addMonths(mk, -1), mk, addMonths(mk, 1)].includes(e.month)).map((e) => 'e:' + e.id);
+  return [...rules, ...ones];
+}
+function linkSheet(s) {
+  const t = bTxns().find((x) => x.id === s.id);
+  if (!t) return head('Link', '<span></span>');
+  const d = parseYmd(t.date), cur = txKey(t);
+  const sug = planCands(t).slice(0, 4);
+  const rest = linkOptions(t).filter((k) => !sug.some((c) => c.key === k));
+  let html = head('Which budget item is this?', '<button class="txt" data-a="closeSheet">Done</button>', '<span></span>') + `
+    <div class="card-pad"><div class="big-q" style="font-size:17px">${esc(t.description || 'No description')}</div>
+      <div class="row-meta" style="margin-top:4px"><span>${d.getDate()} ${MONTHS[d.getMonth()]}</span><span>${esc(bAccount(t.account_id)?.name || '')}</span><b style="margin-left:auto">${t.amount > 0 ? '+' : '−'}${gbp(Math.abs(t.amount))}</b></div></div>`;
+  if (sug.length) html += `<div class="section-label">Best guesses</div><div class="group">${sug.map((c) => `<div class="row tap" data-a="bLinkTo" data-k="${c.key}"><span class="check ${cur === c.key ? 'on' : ''}" style="--c:#30B05A;pointer-events:none"></span><div class="row-main"><div class="row-title">${esc(c.name)}</div><div class="row-sub">${gbp(c.amount)} · ${c.regular ? 'regular' : 'one-off'}${Math.abs(c.amount - Math.abs(t.amount)) >= 0.01 ? ` · ${gbp(Math.abs(Math.abs(t.amount) - c.amount))} ${Math.abs(t.amount) > c.amount ? 'more' : 'less'} than budgeted` : ' · same amount'}</div></div></div>`).join('')}</div>`;
+  html += `<div class="group" style="margin-top:12px"><div class="field"><label>Something else</label><select data-change="bLinkSel"><option value="">${cur && !sug.some((c) => c.key === cur) ? '' : 'Choose…'}</option>${rest.map((k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(linkLabel(k))}</option>`).join('')}</select></div>
+    ${cur ? '<div class="field tap" data-a="bLinkTo" data-k=""><label style="color:var(--red)">Unlink — not in the budget</label></div>' : `<div class="field tap" data-a="bExtra"><label>${isChecked(t) ? '✓ Marked as extra spending' : 'It’s extra spending — not in the budget'}</label></div>`}</div>`;
+  if (cur) {
+    const plan = cur.startsWith('r:') ? bRule(cur.slice(2)) : (S.data.budget_entries || []).find((e) => e.id === cur.slice(2));
+    const paid = Math.abs(t.amount), budg = plan ? n2(plan.amount) : 0;
+    const diff = n2(paid - budg);
+    html += `<p class="hint">✓ Linked to <b>${esc(plan?.name || '')}</b> — it counts as paid against it, not as extra spending.${cur.startsWith('r:') ? ' Next time this name turns up on a statement it’ll be matched automatically.' : ''}</p>`;
+    if (plan && Math.abs(diff) >= 0.5 && Math.abs(diff) / (budg || 1) >= 0.01 && !s.noSuggest) {
+      const next = monthLabel(addMonths(txMonth(t), 1));
+      html += `<div class="b-suggest"><b>The budget says ${gbp(budg)}, the statement says ${gbp(paid)}.</b> Update the budget?
+        <div class="b-sug-btns">${cur.startsWith('r:') ? `
+          <button class="btn secondary" data-a="bBudgetFix" data-how="month">Just ${monthLabel(txMonth(t))}</button>
+          <button class="btn" data-a="bBudgetFix" data-how="future">From ${next} on</button>
+          <button class="btn secondary" data-a="bBudgetFix" data-how="both">Both</button>` : '<button class="btn" data-a="bBudgetFix" data-how="entry">Change this one-off to ' + gbp(paid) + '</button>'}
+          <button class="link-btn" data-a="bNoSuggest">Leave it</button></div></div>`;
+    }
+  }
+  return html;
+}
+async function linkTxn(t, k) {
+  try { await upd('budget_transactions', { id: t.id }, keyPatch(k)); }
+  catch (e) { if (k.startsWith('e:')) return toast('Run supabase/budget-trust.sql to link one-offs'); throw e; }
+  // Remember the statement's name for this regular payment, so future statements match by themselves
+  if (k.startsWith('r:')) {
+    const r = bRule(k.slice(2)), key = normDesc(t.description);
+    if (r && key.length >= 3 && !(r.aliases || []).includes(key) && !tokensOf(r.name).some((w) => t.description.toLowerCase().includes(w))) {
+      try { await upd('budget_recurring', { id: r.id }, { aliases: [...(r.aliases || []), key].slice(-10) }); } catch { /* older database: fine */ }
+    }
+  }
+}
+// From next month, a regular payment's amount changes: end this one and carry on with a copy at the new amount
+async function changeRuleFrom(r, month, amount) {
+  const first = `${month}-01`;
+  if (r.start_date >= first) return upd('budget_recurring', { id: r.id }, { amount });
+  const last = ymd(addDays(parseYmd(first), -1));
+  const nextDate = ruleDates(r, month)[0] || ruleDates(r, addMonths(month, 1))[0];
+  const copy = { ...r, id: uid(), amount, start_date: nextDate ? ymd(nextDate) : first, created_by: S.me, created_at: new Date().toISOString() };
+  await ins('budget_recurring', copy);
+  await upd('budget_recurring', { id: r.id }, { end_date: last });
+}
+function reviewSheet(s) {
+  const month = bMonth(), acc = ui('bAcc', null);
+  const a = actualFor(month, acc);
+  let html = head('Check the statements', '<button class="txt" data-a="closeSheet">Done</button>', '<span></span>');
+  if (!a.unknown.length && !a.maybe.length) return html + '<div class="empty"><div class="big">All accounted for ✓</div>Every statement line is either in the budget, extra spending, or money moved between your own accounts.</div>';
+  if (a.unknown.length) html += `<div class="section-label">Accounts we don’t recognise · ${a.unknown.length}</div><p class="hint" style="margin-top:0">These look like transfers. If it’s one of your own accounts, the money isn’t counted as spending or income.</p><div class="group">${a.unknown.map((g, i) => refCard(g, i, '', 'bRefNow')).join('')}</div>`;
+  if (a.maybe.length) html += `<div class="section-label">Might already be in the budget · ${a.maybe.length}</div><p class="hint" style="margin-top:0">A similar name or amount to something planned. Tap to link it, or leave it as extra spending.</p><div class="group">${a.maybe.map((t) => { const c = planCands(t)[0], d = parseYmd(t.date); return `<div class="row tap" data-a="bLink" data-id="${t.id}"><div class="row-main"><div class="row-title" style="font-size:15px">${esc(t.description)}</div><div class="row-meta"><span>${d.getDate()} ${MONTHS[d.getMonth()]}</span><span>could be ${esc(c.name)} (${gbp(c.amount)})</span></div></div><span class="b-amt">${gbp(Math.abs(t.amount))}</span><span class="chev">${icon('chevR', 16, 2.4)}</span></div>`; }).join('')}</div>`;
+  return html;
 }
 function looksRegular(t) {
   const k = normDesc(t.description);
@@ -4861,7 +5016,8 @@ function statementSection(month, acc) {
       <div><span>Real spend</span><b class="${over > 0.005 ? 'warn' : ''}">${gbp(a.out)}</b></div>
       <div><span>Additional spend</span><b class="${a.unplannedTotal ? 'warn' : ''}">${gbp(a.unplannedTotal)}</b></div>
     </div>
-    <p class="hint">${over > 0.005 ? `${gbp(over)} more than budgeted` : over < -0.005 ? `${gbp(-over)} under budget so far` : 'Right on budget'} · money in ${gbp(a.inn)}. Additional spend is anything not in the budget. Moving money between your own accounts is left out.</p>
+    <p class="hint">${over > 0.005 ? `${gbp(over)} more than budgeted` : over < -0.005 ? `${gbp(-over)} under budget so far` : 'Right on budget'} · money in ${gbp(a.inn)} (from outside only). ${a.moved ? `${gbp(a.moved)} moved between your own accounts isn’t counted as spending or income.` : 'Money moved between your own accounts isn’t counted.'}</p>
+    ${a.unknown.length || a.maybe.length ? `<button class="b-check" data-a="bReview"><span>⚠️</span><div><b>${[a.unknown.length ? `${a.unknown.length} account${a.unknown.length === 1 ? '' : 's'} to confirm` : '', a.maybe.length ? `${a.maybe.length} payment${a.maybe.length === 1 ? '' : 's'} that might already be in the budget` : ''].filter(Boolean).join(' · ')}</b><small>Check these so the totals are right</small></div>${icon('chevR', 16, 2.4)}</button>` : '<p class="hint" style="margin-top:0">✓ Everything on the statements is accounted for.</p>'}
     ${all.length ? `<div class="section-label"><span>Not in your budget · ${a.unplanned.length} · ${gbp(a.unplannedTotal)}</span>${all.length > 10 ? `<button data-a="toggleUi" data-k="unplannedAll">${showAll ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}</div>
       <div class="group">${list.map((t) => txRow(t, acc, true)).join('')}</div>
       <p class="hint" style="margin-top:6px">Switch one off to leave it out of the totals (for example moving money between your accounts).${a.leftOut.length ? ` ${a.leftOut.length} left out (${gbp(-a.leftOut.reduce((s, t) => s + t.amount, 0))}).` : ''}</p>` : ''}
@@ -4870,10 +5026,11 @@ function statementSection(month, acc) {
 function txRow(t, acc, withSwitch) {
   const a = bAccount(t.account_id);
   const d = parseYmd(t.date);
+  const lk = withSwitch ? `<button class="b-link" data-a="bLink" data-id="${t.id}" aria-label="Link to a budget item">${icon('link', 16, 2.4)}</button>` : '';
   const sw = withSwitch ? `<span class="switch sm ${t.ignored ? '' : 'on'}" data-a="bTxnCount" data-id="${t.id}" role="switch" aria-checked="${!t.ignored}" aria-label="Count in totals"></span>` : '';
   return `<div class="row tap ${t.ignored ? 'tx-out' : ''}" data-a="bTxn" data-id="${t.id}"><div class="row-main"><div class="row-title" style="font-size:15px">${esc(t.description || 'No description')}</div>
     <div class="row-meta"><span>${d.getDate()} ${MONTHS[d.getMonth()]}</span>${!acc && a ? `<span class="acc-dot" style="--c:${a.colour || '#8E8E93'}">${esc(a.name)}</span>` : ''}${looksRegular(t) ? '<span class="pill blue">Looks regular</span>' : ''}</div></div>
-    <span class="b-amt ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${gbp(Math.abs(t.amount))}</span>${sw}</div>`;
+    <span class="b-amt ${t.amount > 0 ? 'in' : ''}">${t.amount > 0 ? '+' : ''}${gbp(Math.abs(t.amount))}</span>${lk}${sw}</div>`;
 }
 
 /* ---------- sheets ---------- */
@@ -4913,6 +5070,9 @@ function importSheetB(s) {
           <p class="hint">Anything linked to a planned item counts as <b>paid</b> against it, not as extra spending — so nothing is counted twice. Change any link below.</p>`;
         if (matched.length) h += `<div class="section-label"><span>Already in your budget · ${matched.length}</span>${matched.length > 8 ? `<button data-a="toggleUi" data-k="impAllM">${ui('impAllM', false) ? 'Show fewer' : 'Show all'}</button>` : ''}</div><div class="group">${matched.slice(0, ui('impAllM', false) ? 999 : 8).map((i) => impMatchRow(s, s.newRows[i], i)).join('')}</div>`;
         if (maybe.length) h += `<div class="section-label"><span>Could already be in your budget · ${maybe.length}</span>${maybe.length > 8 ? `<button data-a="toggleUi" data-k="impAllQ">${ui('impAllQ', false) ? 'Show fewer' : 'Show all'}</button>` : ''}</div><p class="hint" style="margin-top:0">A similar amount or name to something planned, but not a sure match. Link it if it’s the same thing.</p><div class="group">${maybe.slice(0, ui('impAllQ', false) ? 999 : 8).map((i) => impMatchRow(s, s.newRows[i], i)).join('')}</div>`;
+        const fake = s.newRows.map((r, i) => ({ id: 'n' + i, account_id: s.account, date: r.date, amount: r.amount, description: r.description, matched_rule: s.match[i]?.startsWith('r:') ? 1 : null, matched_entry: s.match[i]?.startsWith('e:') ? 1 : null }));
+        s.unknown = unknownRefs(fake);
+        if (s.unknown.length) h += `<div class="section-label">Accounts we don’t recognise · ${s.unknown.length}</div><p class="hint" style="margin-top:0">These look like transfers to or from another account. Tell us which it is so the totals are right — you can also do this later.</p><div class="group">${s.unknown.map((g, i) => refCard(g, i, s.refChoice?.[g.ref] || '', 'bRefPick')).join('')}</div>`;
         return h;
       })()}
       <div style="margin-top:16px"><button class="btn" data-a="bImportGo" ${s.busy || !s.newRows.length ? 'disabled' : ''}>${s.busy ? 'Importing…' : s.newRows.length ? `Import ${s.newRows.length} transaction${s.newRows.length === 1 ? '' : 's'}` : 'Nothing new to import'}</button></div>`;
@@ -4966,6 +5126,7 @@ async function runImport(s) {
       for (let i = 0; i < rows.length; i += 300) await store.insertIgnore('budget_transactions', rows.slice(i, i + 300), 'fingerprint');
       setTimeout(() => toast('Run supabase/budget-matching.sql to match one-off items too'), 2500);
     }
+    for (const g of s.unknown || []) { const v = s.refChoice?.[g.ref]; if (v) { try { await applyRefChoice(g, v); } catch { /* budget-trust.sql not run yet */ } } }
     await reload();
     S.sheets = []; renderSheets(true);
     const matched = rows.filter(inBudget).length;
@@ -5024,6 +5185,22 @@ Object.assign(A, {
     await del('budget_transactions', { batch_id: el.dataset.id });
     renderSheets(true);
   },
+  bLink: (el) => openSheet({ kind: 'bLink', id: el.dataset.id }),
+  bReview: () => openSheet({ kind: 'bReview' }),
+  bLinkTo: async (el) => { const s = topSheet(), t = bTxns().find((x) => x.id === s.id); s.noSuggest = false; await linkTxn(t, el.dataset.k); renderSheets(true); render(); },
+  bExtra: async () => { const s = topSheet(), t = bTxns().find((x) => x.id === s.id); await markChecked(t, !isChecked(t)); S.sheets.pop(); renderSheets(true); render(); toast(isChecked(t) ? 'Marked as extra spending' : 'Unmarked'); },
+  bNoSuggest: () => { topSheet().noSuggest = true; renderSheets(true); },
+  bBudgetFix: async (el) => {
+    const s = topSheet(), t = bTxns().find((x) => x.id === s.id), k = txKey(t), paid = n2(Math.abs(t.amount)), m = txMonth(t), how = el.dataset.how;
+    if (how === 'entry') await upd('budget_entries', { id: k.slice(2) }, { amount: paid });
+    else {
+      const r = bRule(k.slice(2));
+      if (how === 'month' || how === 'both') await setOverride(r, m, { custom_amount: true, amount: paid });
+      if (how === 'future' || how === 'both') await changeRuleFrom(r, addMonths(m, 1), paid);
+    }
+    s.noSuggest = true; renderSheets(true); render();
+    toast(how === 'future' ? `${gbp(paid)} from ${monthLabel(addMonths(m, 1))}` : how === 'both' ? `${gbp(paid)} this month and from next month` : 'Budget updated');
+  },
   bTxnCount: (el) => { const t = bTxns().find((x) => x.id === el.dataset.id); if (t) upd('budget_transactions', { id: t.id }, { ignored: !t.ignored }); },
   bRematch: async () => {
     const un = bTxns().filter((t) => !inBudget(t) && !t.ignored);
@@ -5051,6 +5228,9 @@ Object.assign(CHANGE, {
     } catch (e) { console.error(e); s.error = 'Couldn’t read that file.'; }
     renderSheets(true);
   },
+  bLinkSel: async (el) => { if (!el.value) return; const s = topSheet(); s.noSuggest = false; await linkTxn(bTxns().find((x) => x.id === s.id), el.value); renderSheets(true); render(); },
+  bRefPick: (el) => { const s = topSheet(); s.refChoice = { ...(s.refChoice || {}), [el.dataset.ref]: el.value }; el.classList.toggle('on', !!el.value); },
+  bRefNow: async (el) => { const g = (actualFor(bMonth(), ui('bAcc', null)).unknown || []).find((x) => x.ref === el.dataset.ref); if (!g || !el.value) return; try { await applyRefChoice(g, el.value); toast(el.value === 'external' ? 'Got it — a person or business' : 'Got it — one of your accounts'); } catch { toast('Run supabase/budget-trust.sql first'); } renderSheets(true); render(); },
   bImpMatch: (el) => { const s = topSheet(); s.match[+el.dataset.i] = el.value; el.classList.toggle('on', !!el.value); },
   bTxnRule: (el) => { upd('budget_transactions', { id: topSheet().id }, keyPatch(el.value)).catch(() => {}); renderSheets(true); },
 });
