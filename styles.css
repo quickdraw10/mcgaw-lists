@@ -1111,3 +1111,7 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .ex-btns { display: flex; gap: 10px; margin-top: 12px; }
 .ex-btns .btn { flex: 1; }
 .ex-wa { background: #25D366 !important; color: #fff !important; }
+/* Statement import: check against the budget */
+.imp-row .row-meta .b-amt { margin-left: auto; }
+.imp-sel { width: 100%; margin-top: 6px; padding: 7px 10px; border-radius: 10px; border: 0; background: var(--fill); color: var(--label2); font: inherit; font-size: 14px; }
+.imp-sel.on { background: color-mix(in srgb, #30B05A 16%, transparent); color: var(--label); font-weight: 600; }

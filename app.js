@@ -4436,7 +4436,7 @@ function budgetAccountsSheet() {
     <div class="group">${accs.map((a) => `<div class="row"><span class="acc-swatch" style="--c:${a.colour || '#8E8E93'}"></span><input class="acc-name" value="${esc(a.name)}" data-change="bAccName" data-id="${a.id}"><button class="link-btn" style="color:var(--red)" data-a="bAccDelete" data-id="${a.id}">Delete</button></div>`).join('')}
       <div class="row"><span class="plus" style="width:20px">${icon('plus', 20, 2.4)}</span><input id="acc-new" class="acc-name" placeholder="Add an account" enterkeyhint="done" data-enter="bAccAdd" autocomplete="off"></div></div>
     <p class="hint">Deleting an account removes its payments from every month.</p>
-    ${missing('budget_transactions') ? '' : statementsList() + (bTxns().some((t) => !t.matched_rule) ? '<div style="margin-top:10px"><button class="btn secondary" data-a="bRematch">Check unmatched transactions again</button></div>' : '')}
+    ${missing('budget_transactions') ? '' : statementsList() + (bTxns().some((t) => !inBudget(t)) ? '<div style="margin-top:10px"><button class="btn secondary" data-a="bRematch">Check unmatched transactions again</button></div>' : '')}
     <div class="section-label">Regular payments</div>
     <div class="group">${bRules().filter((r) => !r.end_date || r.end_date >= today()).sort((a, b) => a.name.localeCompare(b.name)).map((r) => `<div class="row tap" data-a="bEditRule" data-id="${r.id}"><div class="row-main"><div class="row-title">${esc(r.name)}</div><div class="row-sub">${esc(freqText(r))} · ${gbp(r.amount)}${r.end_date ? ` · until ${fmtDay(parseYmd(r.end_date))}` : ''}</div></div><span class="chev">${icon('chevR', 16, 2.4)}</span></div>`).join('') || '<div class="row"><div class="row-main muted">None yet</div></div>'}</div>
     <div class="section-label">Savings pots</div>
@@ -4755,33 +4755,67 @@ function readFileText(file) {
 /* ---------- matching ---------- */
 const STOP = new Set(['payment', 'monthly', 'account', 'transfer', 'direct', 'debit', 'standing', 'order', 'card', 'bill', 'joint', 'from', 'into', 'with', 'money', 'fund', 'saving', 'savings']);
 const tokensOf = (s) => String(s).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !STOP.has(w));
-function matchTxn(t) {
-  const d = parseYmd(t.date), mk = monthKey(d);
-  let best = null, bestScore = 0, bestNear = 99;
+// Every planned item (regular payment or one-off) a transaction could be, with a score.
+// 1.2 and over is a confident match; below that it's only offered as a suggestion.
+function planCands(t) {
+  const d = parseYmd(t.date), mk = monthKey(d), desc = t.description.toLowerCase();
+  const out = [];
+  const sides = (x) => (t.amount < 0 ? x.account_id === t.account_id && ['out', 'save', 'transfer'].includes(x.kind) : (x.kind === 'in' && x.account_id === t.account_id) || (['save', 'transfer'].includes(x.kind) && x.to_account_id === t.account_id));
   for (const r of bRules()) {
-    const outSide = t.amount < 0 && r.account_id === t.account_id && ['out', 'save', 'transfer'].includes(r.kind);
-    const inSide = t.amount > 0 && ((r.kind === 'in' && r.account_id === t.account_id) || (['save', 'transfer'].includes(r.kind) && r.to_account_id === t.account_id));
-    if (!outSide && !inSide) continue;
+    if (!sides(r)) continue;
     const dates = [...ruleDates(r, addMonths(mk, -1)), ...ruleDates(r, mk), ...ruleDates(r, addMonths(mk, 1))];
     if (!dates.length) continue;
     const near = Math.min(...dates.map((x) => Math.abs(dayDiff(x, d))));
     const diff = Math.abs(Math.abs(t.amount) - r.amount), rel = r.amount ? diff / r.amount : 1;
-    const nameHit = tokensOf(r.name).some((w) => t.description.toLowerCase().includes(w));
+    const nameHit = tokensOf(r.name).some((w) => desc.includes(w));
     let score = 0;
     if (diff < 0.01 && near <= 5) score = 3;
     else if (nameHit && near <= 7 && rel <= 0.3) score = 2.5;
     else if (nameHit && near <= 10) score = 1.5;
     else if (rel <= 0.02 && near <= 3) score = 1.2;
-    if (score > bestScore || (score && score === bestScore && near < bestNear)) { best = r; bestScore = score; bestNear = near; }
+    else if (rel <= 0.15 && near <= 10) score = 0.6;
+    else if (nameHit) score = 0.5;
+    if (score) out.push({ key: 'r:' + r.id, name: r.name, amount: n2(r.amount), score, near, regular: true });
   }
-  return best ? best.id : null;
+  for (const e of S.data.budget_entries || []) {
+    if (e.rule_id || !e.included || !sides(e)) continue;
+    if (![addMonths(mk, -1), mk, addMonths(mk, 1)].includes(e.month)) continue;
+    const [y, m] = e.month.split('-').map(Number);
+    const near = e.day ? Math.abs(dayDiff(new Date(y, m - 1, Math.min(e.day, 28)), d)) : e.month === mk ? 0 : 20;
+    const diff = Math.abs(Math.abs(t.amount) - n2(e.amount)), rel = +e.amount ? diff / e.amount : 1;
+    const nameHit = tokensOf(e.name).some((w) => desc.includes(w));
+    let score = 0;
+    if (diff < 0.01 && near <= 6) score = 3;
+    else if (nameHit && near <= 10 && rel <= 0.3) score = 2.5;
+    else if (nameHit && e.month === mk) score = 1.5;
+    else if (rel <= 0.02 && near <= 4) score = 1.2;
+    else if (rel <= 0.15 && near <= 12) score = 0.6;
+    else if (nameHit) score = 0.5;
+    if (score) out.push({ key: 'e:' + e.id, name: e.name, amount: n2(e.amount), score, near, month: e.month });
+  }
+  return out.sort((a, b) => b.score - a.score || a.near - b.near);
 }
+const txKey = (t) => (t.matched_rule ? 'r:' + t.matched_rule : t.matched_entry ? 'e:' + t.matched_entry : '');
+const inBudget = (t) => !!(t.matched_rule || t.matched_entry);
+const keyPatch = (k) => ({ matched_rule: k.startsWith('r:') ? k.slice(2) : null, matched_entry: k.startsWith('e:') ? k.slice(2) : null });
+// A one-off is only paid once, so each one-off is matched to one transaction at most
+function autoMatch(rows) {
+  const used = new Set(bTxns().filter((t) => t.matched_entry).map((t) => 'e:' + t.matched_entry));
+  const res = rows.map(() => '');
+  rows.map((t, i) => ({ t, i, c: planCands(t).filter((c) => c.score >= 1.2) })).sort((a, b) => (b.c[0]?.score || 0) - (a.c[0]?.score || 0)).forEach(({ i, c }) => {
+    const pick = c.find((x) => x.regular || !used.has(x.key));
+    if (pick) { res[i] = pick.key; if (!pick.regular) used.add(pick.key); }
+  });
+  return res;
+}
+function matchTxn(t) { const k = autoMatch([t])[0]; return k.startsWith('r:') ? k.slice(2) : null; }
 const txMonth = (t) => t.date.slice(0, 7) + '-01';
 const normDesc = (s) => String(s).toUpperCase().replace(/[*#/\\.,:;'"()-]/g, ' ').replace(/\S*\d\S*/g, ' ').replace(/\b(CD|CARD|POS|DD|SO|BGC|FPI|FPO|TFR|VIS|ON|GBR|GB|UK|LTD)\b/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
 function ruleStatus(row, month) {
-  if (!row.rule) return null;
-  const ts = bTxns().filter((t) => t.matched_rule === row.rule.id && !t.ignored && txMonth(t) === month && (t.amount < 0 ? t.account_id === row.rule.account_id : true));
-  const acc = row.rule.account_id;
+  if (!row.rule && !row.entry) return null;
+  const ts = row.rule ? bTxns().filter((t) => t.matched_rule === row.rule.id && !t.ignored && txMonth(t) === month && (t.amount < 0 ? t.account_id === row.rule.account_id : true))
+    : bTxns().filter((t) => t.matched_entry === row.entry.id && !t.ignored);
+  const acc = (row.rule || row.entry).account_id;
   if (ts.length) {
     const sum = n2(ts.reduce((s, t) => s + Math.abs(t.amount), 0));
     const last = ts.map((t) => t.date).sort().pop();
@@ -4791,22 +4825,22 @@ function ruleStatus(row, month) {
   const accTx = bTxns().filter((t) => t.account_id === acc);
   if (!accTx.length) return null;
   const covered = accTx.map((t) => t.date).sort().pop();
-  const due = ruleDates(row.rule, month)[0];
+  const due = row.rule ? ruleDates(row.rule, month)[0] : row.entry.day ? new Date(+month.slice(0, 4), +month.slice(5, 7) - 1, row.entry.day) : null;
   if (due && ymd(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 3)) <= covered) return '<span class="pill red">Not seen</span>';
   return null;
 }
 function actualFor(month, acc) {
   const ts = bTxns().filter((t) => txMonth(t) === month && !t.ignored && (!acc || t.account_id === acc));
-  const between = (t) => { const r = t.matched_rule && bRule(t.matched_rule); return r && (r.kind === 'transfer' || r.kind === 'save'); };
+  const between = (t) => { const r = (t.matched_rule && bRule(t.matched_rule)) || (t.matched_entry && (S.data.budget_entries || []).find((e) => e.id === t.matched_entry)); return r && (r.kind === 'transfer' || r.kind === 'save'); };
   const out = n2(-ts.filter((t) => t.amount < 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
   const inn = n2(ts.filter((t) => t.amount > 0 && !between(t)).reduce((s, t) => s + t.amount, 0));
-  const unplanned = ts.filter((t) => t.amount < 0 && !t.matched_rule).sort((a, b) => a.amount - b.amount);
+  const unplanned = ts.filter((t) => t.amount < 0 && !inBudget(t)).sort((a, b) => a.amount - b.amount);
   return { ts, out, inn, unplanned, unplannedTotal: n2(-unplanned.reduce((s, t) => s + t.amount, 0)) };
 }
 function looksRegular(t) {
   const k = normDesc(t.description);
   if (k.length < 3) return false;
-  const months = new Set(bTxns().filter((x) => x.account_id === t.account_id && x.amount < 0 && !x.matched_rule && normDesc(x.description) === k).map(txMonth));
+  const months = new Set(bTxns().filter((x) => x.account_id === t.account_id && x.amount < 0 && !inBudget(x) && normDesc(x.description) === k).map(txMonth));
   return months.size >= 2;
 }
 function statementSection(month, acc) {
@@ -4863,6 +4897,18 @@ function importSheetB(s) {
       <div class="group" style="margin-top:10px"><div class="field tap" data-a="bImpFlip"><label>Spending shows as positive<br><small class="muted">Usually credit cards, e.g. Amex</small></label><span style="flex:1"></span><span class="switch ${s.flip ? 'on' : ''}"></span></div></div>
       <div class="section-label">First few — check money out shows as out</div>
       <div class="group">${rows.slice(0, 6).map((r) => `<div class="row"><div class="row-main" style="cursor:default"><div class="row-title" style="font-size:15px">${esc(r.description || '—')}</div><div class="row-meta"><span>${fd(r.date)}</span></div></div><span class="b-amt ${r.amount > 0 ? 'in' : ''}">${r.amount > 0 ? '+' : '−'}${gbp(Math.abs(r.amount))}</span></div>`).join('')}</div>
+      ${(() => {
+        const idx = s.newRows.map((r, i) => i);
+        const matched = idx.filter((i) => s.match[i]);
+        const maybe = idx.filter((i) => !s.match[i] && s.cands[i]?.length);
+        const fresh = idx.filter((i) => !s.match[i]).length;
+        let h = `<div class="section-label">Checking against your budget</div>
+          <div class="b-actual"><div><span>Already planned</span><b class="in">${matched.length}</b></div><div><span>Worth a look</span><b class="${maybe.length ? 'warn' : ''}">${maybe.length}</b></div><div><span>New spending</span><b>${fresh}</b></div></div>
+          <p class="hint">Anything linked to a planned item counts as <b>paid</b> against it, not as extra spending — so nothing is counted twice. Change any link below.</p>`;
+        if (matched.length) h += `<div class="section-label"><span>Already in your budget · ${matched.length}</span>${matched.length > 8 ? `<button data-a="toggleUi" data-k="impAllM">${ui('impAllM', false) ? 'Show fewer' : 'Show all'}</button>` : ''}</div><div class="group">${matched.slice(0, ui('impAllM', false) ? 999 : 8).map((i) => impMatchRow(s, s.newRows[i], i)).join('')}</div>`;
+        if (maybe.length) h += `<div class="section-label"><span>Could already be in your budget · ${maybe.length}</span>${maybe.length > 8 ? `<button data-a="toggleUi" data-k="impAllQ">${ui('impAllQ', false) ? 'Show fewer' : 'Show all'}</button>` : ''}</div><p class="hint" style="margin-top:0">A similar amount or name to something planned, but not a sure match. Link it if it’s the same thing.</p><div class="group">${maybe.slice(0, ui('impAllQ', false) ? 999 : 8).map((i) => impMatchRow(s, s.newRows[i], i)).join('')}</div>`;
+        return h;
+      })()}
       <div style="margin-top:16px"><button class="btn" data-a="bImportGo" ${s.busy || !s.newRows.length ? 'disabled' : ''}>${s.busy ? 'Importing…' : s.newRows.length ? `Import ${s.newRows.length} transaction${s.newRows.length === 1 ? '' : 's'}` : 'Nothing new to import'}</button></div>`;
   } else {
     html += `<div class="section-label">Getting the file</div><div class="group">${BANK_HELP.map(([b, h]) => `<div class="row"><div class="row-main" style="cursor:default"><div class="row-title" style="font-size:15px">${b}</div><div class="row-sub">${h}</div></div></div>`).join('')}</div>
@@ -4876,14 +4922,17 @@ function txnSheet(s) {
   if (!t) return head('Transaction', '<span></span>');
   const a = bAccount(t.account_id), d = parseYmd(t.date);
   const rules = bRules().filter((r) => (t.amount < 0 ? r.account_id === t.account_id && ['out', 'save', 'transfer'].includes(r.kind) : (r.kind === 'in' && r.account_id === t.account_id) || r.to_account_id === t.account_id));
+  const mk = txMonth(t);
+  const ones = (S.data.budget_entries || []).filter((e) => !e.rule_id && [addMonths(mk, -1), mk, addMonths(mk, 1)].includes(e.month) && (t.amount < 0 ? e.account_id === t.account_id && e.kind !== 'in' : (e.kind === 'in' && e.account_id === t.account_id) || e.to_account_id === t.account_id));
+  const cur = txKey(t);
   return head('Transaction', '<button class="txt danger" data-a="bTxnDelete">Delete</button>') + `
     <div class="card-pad" style="margin-top:4px"><div class="big-q" style="font-size:18px">${esc(t.description || 'No description')}</div>
       <div class="row-meta" style="margin-top:6px"><span>${WEEKDAYS[d.getDay()].slice(0, 3)} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}</span>${a ? `<span class="acc-dot" style="--c:${a.colour || '#8E8E93'}">${esc(a.name)}</span>` : ''}</div>
       <div class="b-left" style="margin-top:8px"><b style="color:${t.amount > 0 ? 'var(--ok-green)' : 'var(--label)'}">${t.amount > 0 ? '+' : '−'}${gbp(Math.abs(t.amount))}</b></div></div>
     <div class="section-label">Which regular payment is this?</div>
-    <div class="group"><div class="field"><label>Matches</label><select data-change="bTxnRule"><option value="">Not in the budget</option>${rules.map((r) => `<option value="${r.id}" ${t.matched_rule === r.id ? 'selected' : ''}>${esc(r.name)} (${gbp(r.amount)})</option>`).join('')}</select></div>
+    <div class="group"><div class="field"><label>Matches</label><select data-change="bTxnRule"><option value="">Not in the budget</option>${rules.length ? `<optgroup label="Regular payments">${rules.map((r) => `<option value="r:${r.id}" ${cur === 'r:' + r.id ? 'selected' : ''}>${esc(r.name)} (${gbp(r.amount)})</option>`).join('')}</optgroup>` : ''}${ones.length ? `<optgroup label="One-offs">${ones.map((e) => `<option value="e:${e.id}" ${cur === 'e:' + e.id ? 'selected' : ''}>${esc(e.name)} (${gbp(e.amount)}, ${monthLabel(e.month, true)})</option>`).join('')}</optgroup>` : ''}</select></div>
       <div class="field tap" data-a="bTxnIgnore"><label>Leave out of totals<br><small class="muted">e.g. moving money between our accounts</small></label><span style="flex:1"></span><span class="switch ${t.ignored ? 'on' : ''}"></span></div></div>
-    ${!t.matched_rule && t.amount < 0 ? `<div style="margin-top:14px"><button class="btn secondary" data-a="bTxnAdd">${icon('plus', 18, 2.4)} Add as a regular payment</button></div>${looksRegular(t) ? '<p class="hint">This shows up in more than one month, so it may be a regular payment.</p>' : ''}` : ''}`;
+    ${!inBudget(t) && t.amount < 0 ? `<div style="margin-top:14px"><button class="btn secondary" data-a="bTxnAdd">${icon('plus', 18, 2.4)} Add as a regular payment</button></div>${looksRegular(t) ? '<p class="hint">This shows up in more than one month, so it may be a regular payment.</p>' : ''}` : ''}`;
 }
 function statementsList() {
   const batches = {};
@@ -4898,15 +4947,23 @@ async function runImport(s) {
   const batch = uid();
   const rows = s.newRows.map((r) => {
     const t = { id: uid(), account_id: s.account, date: r.date, amount: r.amount, description: r.description, fingerprint: r.fp, batch_id: batch, ignored: false, created_by: S.me, created_at: new Date().toISOString() };
-    t.matched_rule = matchTxn(t);
     return t;
   });
+  rows.forEach((t, i) => Object.assign(t, keyPatch(s.match?.[i] ?? '')));
   try {
-    for (let i = 0; i < rows.length; i += 300) await store.insertIgnore('budget_transactions', rows.slice(i, i + 300), 'fingerprint');
+    try {
+      for (let i = 0; i < rows.length; i += 300) await store.insertIgnore('budget_transactions', rows.slice(i, i + 300), 'fingerprint');
+    } catch (e) {
+      // Older database without one-off matching: import anyway, keeping matches to regular payments
+      if (!/matched_entry/.test(e.message || '')) throw e;
+      rows.forEach((r) => delete r.matched_entry);
+      for (let i = 0; i < rows.length; i += 300) await store.insertIgnore('budget_transactions', rows.slice(i, i + 300), 'fingerprint');
+      setTimeout(() => toast('Run supabase/budget-matching.sql to match one-off items too'), 2500);
+    }
     await reload();
     S.sheets = []; renderSheets(true);
-    const matched = rows.filter((r) => r.matched_rule).length;
-    toast(`Imported ${rows.length} · ${matched} matched to regular payments`);
+    const matched = rows.filter(inBudget).length;
+    toast(`Imported ${rows.length} · ${matched} already in your budget`);
     const months = [...new Set(rows.map(txMonth))].sort();
     if (months.length) { S.ui.bMonth = months[months.length - 1]; render(); }
   } catch (e) { console.error(e); s.busy = false; s.error = e.message; renderSheets(true); }
@@ -4924,6 +4981,17 @@ function prepImport(s) {
     r.fp = `${base}|${seen[base]}`;
     if (have.has(r.fp)) s.dupes++; else s.newRows.push(r);
   }
+  // Which new transactions are already planned for (so they're not counted twice)
+  const tx = s.newRows.map((r) => ({ account_id: s.account, date: r.date, amount: r.amount, description: r.description }));
+  s.match = autoMatch(tx);
+  s.cands = tx.map((t) => planCands(t).slice(0, 6));
+}
+function impMatchRow(s, r, i) {
+  const opts = s.cands[i] || [], cur = s.match[i] || '';
+  const d = parseYmd(r.date);
+  return `<div class="row imp-row"><div class="row-main" style="cursor:default"><div class="row-title" style="font-size:15px">${esc(r.description || '—')}</div>
+    <div class="row-meta"><span>${d.getDate()} ${MONTHS[d.getMonth()]}</span><span class="b-amt ${r.amount > 0 ? 'in' : ''}" style="font-size:14px">${r.amount > 0 ? '+' : '−'}${gbp(Math.abs(r.amount))}</span></div>
+    <select class="imp-sel ${cur ? 'on' : ''}" data-change="bImpMatch" data-i="${i}"><option value="">Not in the budget — new spending</option>${opts.map((c) => `<option value="${c.key}" ${c.key === cur ? 'selected' : ''}>= ${esc(c.name)} (${gbp(c.amount)}${c.regular ? ', regular' : ', one-off'})</option>`).join('')}</select></div></div>`;
 }
 Object.assign(A, {
   bImport: () => {
@@ -4951,9 +5019,10 @@ Object.assign(A, {
     renderSheets(true);
   },
   bRematch: async () => {
-    const un = bTxns().filter((t) => !t.matched_rule && !t.ignored);
+    const un = bTxns().filter((t) => !inBudget(t) && !t.ignored);
     let n = 0;
-    for (const t of un) { const r = matchTxn(t); if (r) { n++; await store.update('budget_transactions', { id: t.id }, { matched_rule: r }); } }
+    const keys = autoMatch(un);
+    for (const [i, t] of un.entries()) { if (keys[i]) { n++; try { await store.update('budget_transactions', { id: t.id }, keyPatch(keys[i])); } catch { if (keys[i].startsWith('r:')) await store.update('budget_transactions', { id: t.id }, { matched_rule: keys[i].slice(2) }); } } }
     await reload();
     toast(n ? `Matched ${n} more` : 'No new matches');
   },
@@ -4975,7 +5044,8 @@ Object.assign(CHANGE, {
     } catch (e) { console.error(e); s.error = 'Couldn’t read that file.'; }
     renderSheets(true);
   },
-  bTxnRule: (el) => { upd('budget_transactions', { id: topSheet().id }, { matched_rule: el.value || null }); renderSheets(true); },
+  bImpMatch: (el) => { const s = topSheet(); s.match[+el.dataset.i] = el.value; el.classList.toggle('on', !!el.value); },
+  bTxnRule: (el) => { upd('budget_transactions', { id: topSheet().id }, keyPatch(el.value)).catch(() => {}); renderSheets(true); },
 });
 
 /* Demo-only example budget (never used with the real database) */
