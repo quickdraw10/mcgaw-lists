@@ -1,5 +1,5 @@
 // McGaw Lists service worker: offline shell + push notifications
-const CACHE = 'mcgaw-lists-v53';
+const CACHE = 'mcgaw-lists-v54';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -25,7 +25,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(Promise.all([
-    self.registration.showNotification(d.title || 'McGaw Lists', { body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' } }),
+    self.registration.showNotification(d.title || 'McGaw Lists', { body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' }, ...(d.tag ? { tag: d.tag, renotify: true } : {}), ...(d.sticky ? { requireInteraction: true } : {}) }),
     self.navigator && self.navigator.setAppBadge && d.badge ? self.navigator.setAppBadge(d.badge).catch(() => {}) : Promise.resolve(),
   ]));
 });

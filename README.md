@@ -191,3 +191,7 @@ Setup: run `supabase/budget-trust.sql`.
 ## Budget: end of the month
 - The top figure is **Left at the end of the month**: the budget, corrected by the statements — real amounts for things already paid (a monthly bill that came in at £205 instead of £210 counts as £205), extra spending so far, and any extra money in. Underneath: what's come in and gone out so far, and how it compares with the plan.
 - **Average extra spending**: once there are a couple of months of statements, the app works out the average spent on things not in the budget and offers to add it as an **Everyday extras** item. Spending that isn't in the budget then uses that up first, so it's never counted twice; only spending beyond it lowers the end-of-month figure. If the average drifts by more than 10%, it suggests updating it.
+
+## Sleep log notifications
+At bedtime (21:30 unless changed in the Sleep log) the phone gets "Going to sleep? Tap here" — tapping it starts the timer. Once it's running, "Asleep since 23:10 — tap here when you wake up" stays on the lock screen until tapped; tapping stops the timer. Still running at 10:30? One more nudge. Each new sleep notification replaces the last.
+Setup: run `supabase/sleep-nudges.sql`, and redeploy `send-push` with the latest `supabase/functions/send-push/index.ts`.

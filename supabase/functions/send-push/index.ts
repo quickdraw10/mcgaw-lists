@@ -43,7 +43,10 @@ Deno.serve(async (req) => {
   const message = JSON.stringify({
     title: "McGaw Lists",
     body: n.body,
-    url: n.list_id ? `#/list/${n.list_id}` : "#/activity",
+    url: n.kind === "sleep_start" ? `#/sleep-start/${n.list_id}` : n.kind === "sleep_stop" ? `#/sleep-stop/${n.list_id}` : n.list_id ? `#/list/${n.list_id}` : "#/activity",
+    // Sleep nudges replace each other, so there's only ever one on the lock screen
+    tag: String(n.kind || "").startsWith("sleep_") ? `sleep-${n.list_id}` : undefined,
+    sticky: String(n.kind || "").startsWith("sleep_"),
     badge: count ?? 1,
   });
 

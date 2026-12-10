@@ -694,6 +694,19 @@ const scheduleReload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeo
 /* ============================================================
    Routing & rendering
    ============================================================ */
+// Tapped a sleep notification: start or stop the timer, then show the sleep log
+async function sleepDeepLink() {
+  const m = location.hash.match(/^#\/sleep-(start|stop)\/([\w-]+)/);
+  if (!m || !S.me || !S.data?.lists) return false;
+  const l = getList(m[2]) || S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
+  history.replaceState(null, '', l ? `#/list/${l.id}` : '#/');
+  if (!l) return true;
+  if (m[1] === 'start' && !sleepActive(l)) await A.sleepStart({ dataset: { id: l.id } });
+  if (m[1] === 'stop' && sleepActive(l)) await A.sleepStop({ dataset: { id: l.id } });
+  render();
+  return true;
+}
+window.addEventListener('hashchange', () => { if (/^#\/sleep-(start|stop)\//.test(location.hash)) sleepDeepLink(); });
 function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id] = h.split('/');
@@ -2060,6 +2073,13 @@ function sleepView(l) {
   const done = entries.filter((e) => e.data.end);
   html += done.length ? `<div class="group">${done.slice(0, ui('slmore-' + l.id, false) ? 400 : 21).map((e) => { const s = new Date(e.data.start), en = new Date(e.data.end); return `<div class="row" data-a="sleepEdit" data-id="${e.id}"><span class="sl-moon">🌙</span><div class="row-main"><div class="row-title">${fmtDay(parseYmd(nightOf(e.data.start)))} night</div><div class="row-meta"><span>${hm(s)} – ${hm(en)}${ymd(en) !== ymd(s) ? '' : ' (same day)'}</span>${e.notes ? '<span>📝</span>' : ''}</div></div><b class="sl-dur">${dur(sleepMins(e))}</b></div>`; }).join('')}</div>${done.length > 21 && !ui('slmore-' + l.id, false) ? `<button class="link-btn" data-a="toggleUi" data-k="slmore-${l.id}">Show all ${done.length}</button>` : ''}`
     : '<div class="empty"><div class="big">No nights logged yet</div>Tap “Going to sleep” when you turn in and “I’m awake” in the morning. Forgot? Add a night by hand.</div>';
+  const st = l.settings || {}, on = st.nudge !== false, bt = st.bedtime || '21:30';
+  html += `<div class="section-label">Reminders</div>
+    <div class="group">
+      <div class="field tap" data-a="sleepNudge" data-id="${l.id}"><label>Bedtime notification</label><span style="flex:1"></span><span class="switch ${on ? 'on' : ''}"></span></div>
+      ${on ? `<div class="field"><label>From</label><input type="time" value="${bt}" data-change="sleepBedtime" data-id="${l.id}"></div>` : ''}
+    </div>
+    <p class="hint">${on ? `At ${bt} your phone gets a notification — tap it to start the timer. Once it’s running, a “tap here when you wake up” notification stays on the lock screen until you tap it (or clear it).` : 'Turn on to get a notification at bedtime, and one to tap when you wake up.'}</p>`;
   html += '<p class="hint">Just a rough guide — only you can see this list.</p>';
   return html;
 }
@@ -5681,6 +5701,7 @@ Object.assign(A, {
     await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), have: next } });
     renderSheets(true);
   },
+  sleepNudge: async (el) => { const l = getList(el.dataset.id); await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), nudge: (l.settings || {}).nudge === false } }); render(); },
   sleepStart: async (el) => {
     const l = getList(el.dataset.id);
     if (sleepActive(l)) return;
@@ -5778,6 +5799,7 @@ Object.assign(CHANGE, {
     if (it.done && data.repeat) data.next = nextDue({ ...it, data });
     await upd('items', { id: it.id }, { data }); renderSheets(true);
   },
+  sleepBedtime: async (el) => { const l = getList(el.dataset.id); if (!el.value) return; await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), bedtime: el.value } }); render(); toast(`Bedtime notification at ${el.value}`); },
   qaRepeat: (el) => { S.ui['qrep-' + el.dataset.id] = el.value; qaRedraw(el.dataset.id); },
   qaDate: (el) => { S.ui['wdue-' + el.dataset.id] = el.value ? 'date:' + el.value : ''; qaRedraw(el.dataset.id); },
   scanFile: (el) => { const f = el.files?.[0]; el.value = ''; if (f) scanProcess(topSheet(), f); },
@@ -5804,6 +5826,7 @@ async function start() {
     await reload();
     store.subscribe(scheduleReload);
     setTimeout(rollRepeats, 2000);
+    setTimeout(sleepDeepLink, 300);
     if (window.PW_RECOVERY) askNewPassword();
     loadTodo(true);
     loadOutlook();
