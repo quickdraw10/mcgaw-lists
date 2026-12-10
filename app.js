@@ -725,6 +725,8 @@ function render() {
   // keep focus & typing across re-renders
   const ae = document.activeElement;
   const keep = ae && ae.id && app.contains(ae) ? { id: ae.id, v: ae.value, s: ae.selectionStart } : null;
+  // Anything half-typed in an add bar survives every redraw (tapping a chip, a family member's change syncing in…)
+  const typed = [...app.querySelectorAll('input[id^="qa-"]')].filter((i) => i.value).map((i) => [i.id, i.value]);
   let html = '';
   if (!S.ready) html = '<div class="empty">Loading…</div>';
   else if (r.name === 'list') html = listView(r.id);
@@ -740,6 +742,7 @@ function render() {
   app.classList.toggle('no-tabs', ['list', 'countdowns', 'budget', 'tv'].includes(r.name));
   document.body.classList.toggle('tv-mode', r.name === 'tv');
   tvWake(r.name === 'tv');
+  for (const [id, v] of typed) { const el = document.getElementById(id); if (el && !el.value) el.value = v; }
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch { /* */ } } }
   inkPass(app);
   spinFlaps(app);
@@ -1399,7 +1402,7 @@ function itemRow(it, l, opts = {}) {
     <div class="row-main" data-a="openItem" data-id="${it.id}"><div class="row-title">${esc(it.text)}</div>${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}</div>
     ${xmas ? '' : each ? `<span class="stack each">${it.assignees.map((a) => `<span class="each-av ${doneBy[a] || it.done ? 'ok' : ''}">${avatar(a, 22)}</span>`).join('')}</span>` : avatarStack(it.assignees, 22)}</div>`;
 }
-const quickAdd = (l, ph, extra = '') => `<div class="quick"><span class="plus">${icon('plus', 22, 2.4)}</span><input id="qa-${l.id}" placeholder="${ph}" enterkeyhint="done" autocomplete="off" data-enter="quickAdd" data-id="${l.id}"${l.type === 'shopping' ? ' data-input="shopSuggest"' : ''}>${extra}${scanBtn(l)}</div>${l.type === 'shopping' ? `<div class="suggest" id="sg-${l.id}"></div>` : ''}`;
+const quickAdd = (l, ph, extra = '') => `<div class="quick"><span class="plus">${icon('plus', 22, 2.4)}</span><input id="qa-${l.id}" placeholder="${ph}" enterkeyhint="done" autocomplete="off" data-enter="quickAdd" data-id="${l.id}"${l.type === 'shopping' ? ' data-input="shopSuggest"' : ''}>${extra}${scanBtn(l)}${['todo', 'work', 'christmas'].includes(l.type) ? `<button class="qa-add" data-a="qaAddBtn" data-id="${l.id}">Add</button>` : ''}</div>${l.type === 'shopping' ? `<div class="suggest" id="sg-${l.id}"></div>` : ''}`;
 // Everything bought before on this list: in the trolley now, or cleared out earlier — one per name
 function boughtBefore(listId) {
   const seen = new Map();
@@ -1585,7 +1588,11 @@ function workDueChips(l) {
       <label class="chip ao-date ${custom ? 'on' : ''}">${icon('cal', 14, 2.2)} ${custom ? fmtDue(custom) : 'Pick a date'}<input type="date" value="${custom}" data-change="qaDate" data-id="${l.id}" aria-label="Pick a due date"></label></div></div>`;
   const rep = ui('qrep-' + l.id, '');
   const repRow = l.type === 'christmas' ? '' : `<div class="ao-row"><span class="ao-k">Repeat</span><div class="ao-chips"><label class="chip ao-sel ${rep ? 'on' : ''}">↻ ${REPEATS.find(([k]) => k === rep)[1]}<select data-change="qaRepeat" data-id="${l.id}" aria-label="Repeat">${REPEATS.map(([k, n]) => `<option value="${k}" ${k === rep ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${rep && !on ? '<span class="ao-note">Comes back after it’s done</span>' : rep ? '<span class="ao-note">Comes back the day before</span>' : ''}</div></div>`;
-  return `<div class="add-opts">${whoRow}${dueRow}${repRow}</div>`;
+  const pri = +ui('qpri-' + l.id, 0);
+  const priRow = ['todo', 'work'].includes(l.type) ? `<div class="ao-row"><span class="ao-k">Priority</span><div class="ao-chips">${PRI_ORDER.slice().reverse().map((v) => { const p = PRIORITY.find((x) => x.v === v); return `<button class="chip ${pri === v ? 'on' : ''} ${p.cls ? 'pri-' + p.cls : ''}" data-a="qaPri" data-id="${l.id}" data-v="${v}">${p.label}</button>`; }).join('')}</div></div>` : '';
+  const stv = ui('qst-' + l.id, 'todo');
+  const stRow = l.type === 'work' ? `<div class="ao-row"><span class="ao-k">Status</span><div class="ao-chips">${[['todo', 'To do'], ['doing', 'Doing']].map(([k, n]) => `<button class="chip ${stv === k ? 'on' : ''}" data-a="qaStatus" data-id="${l.id}" data-v="${k}">${n}</button>`).join('')}</div></div>` : '';
+  return `<div class="add-opts">${whoRow}${dueRow}${priRow}${stRow}${repRow}</div>`;
 }
 // Re-draw without losing what's half-typed in the add bar
 function qaRedraw(id) {
@@ -3052,6 +3059,9 @@ const A = {
   setEach: async (el) => { const it = getItem(el.dataset.id); await upd('items', { id: it.id }, { data: { ...(it.data || {}), each: el.dataset.v === '1' } }); renderSheets(true); },
   tickFor: async (el) => { const it = getItem(el.dataset.id); await tickPart(it, getList(it.list_id), el.dataset.m); renderSheets(true); },
   finishAll: async (el) => { const it = getItem(el.dataset.id); await finishAll(it, getList(it.list_id), !it.done); renderSheets(true); },
+  qaAddBtn: (el) => { const q = document.getElementById('qa-' + el.dataset.id); if (q && q.value.trim()) ENTER.quickAdd(q); else if (q) q.focus(); },
+  qaPri: (el) => { S.ui['qpri-' + el.dataset.id] = +el.dataset.v; qaRedraw(el.dataset.id); },
+  qaStatus: (el) => { S.ui['qst-' + el.dataset.id] = el.dataset.v; qaRedraw(el.dataset.id); },
   qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
   setUi: (el) => { const v = el.dataset.v; S.ui[el.dataset.k] = v === '1' ? true : v === '0' ? false : v; render(); const q = document.querySelector('.quick input'); if (q && el.dataset.k.match(/^(for|bag)-/)) q.focus(); },
   closeSheet: () => closeSheet(),
@@ -3634,9 +3644,9 @@ const ENTER = {
     if (l.type === 'notice') return;
     if (l.type === 'work' || l.type === 'todo') {
       const rp = ui('qrep-' + l.id, '');
-      const extra = { assignees: [...qaWho(l)], due: qaDue(l), ...(l.type === 'work' ? { status: 'todo' } : {}), ...(rp ? { data: { repeat: rp } } : {}) };
-      // Start fresh for the next one so nothing is assigned, dated or repeated by accident
-      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = ''; S.ui['qrep-' + l.id] = '';
+      const extra = { assignees: [...qaWho(l)], due: qaDue(l), priority: +ui('qpri-' + l.id, 0), ...(l.type === 'work' ? { status: ui('qst-' + l.id, 'todo') } : {}), ...(rp ? { data: { repeat: rp } } : {}) };
+      // Start fresh for the next one so nothing is assigned, dated, prioritised or repeated by accident
+      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = ''; S.ui['qrep-' + l.id] = ''; S.ui['qpri-' + l.id] = 0; S.ui['qst-' + l.id] = 'todo';
       await ins('items', newItem(l, raw, extra));
       return qaRedraw(l.id);
     }

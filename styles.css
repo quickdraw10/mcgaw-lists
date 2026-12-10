@@ -1129,3 +1129,8 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .b-now { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; font-size: 13px; color: var(--label2); }
 .b-now b { color: var(--label); } .b-now b.neg { color: var(--red); }
 .b-actual small { display: block; font-size: 12px; margin-top: 1px; }
+.quick .qa-add { flex: none; margin-left: 6px; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
+.ao-chips .chip.on.pri-red { background: #FF3B30; border-color: #FF3B30; color: #fff; }
+.ao-chips .chip.on.pri-orange { background: #FF9500; border-color: #FF9500; color: #fff; }
+.ao-chips .chip.on.pri-blue { background: #0A84FF; border-color: #0A84FF; color: #fff; }
+.ao-k { width: 66px; font-size: 11px; }
