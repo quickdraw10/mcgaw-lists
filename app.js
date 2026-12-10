@@ -4340,11 +4340,11 @@ function potBalance(pot, upTo) {
 function budgetTile() {
   const m = curMonth();
   const has = !missing('budget_entries') && bRows(m).length;
-  const t = has ? bTotals(m) : null;
+  const t = has ? (bForecast(m, null) || bTotals(m)) : null; // same end-of-month figure as the Budget page
   return `<button class="budget-tile" data-a="go" data-h="#/budget">
     <span class="tile-icon sm" style="--c:#248A3D">£</span>
     <span class="bt-main"><span class="bt-title">Budget · ${FULL_MONTHS[new Date().getMonth()]}</span><span class="bt-sub">${missing('budget_entries') ? 'Finish setting up' : has ? `In ${gbp(t.in)} · Out ${gbp(t.out + t.save)}` : 'Add your regular payments'}</span></span>
-    ${has ? `<span class="bt-left ${t.left < 0 ? 'neg' : ''}">${gbp(t.left)}<small>left</small></span>` : ''}
+    ${has ? `<span class="bt-left ${t.left < 0 ? 'neg' : ''}">${gbp(t.left)}<small>by month end</small></span>` : ''}
     <span class="chev">${icon('chevR', 16, 2.4)}</span></button>`;
 }
 function budgetRow(e, acc) {

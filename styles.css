@@ -1134,3 +1134,9 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .ao-chips .chip.on.pri-orange { background: #FF9500; border-color: #FF9500; color: #fff; }
 .ao-chips .chip.on.pri-blue { background: #0A84FF; border-color: #0A84FF; color: #fff; }
 .ao-k { width: 66px; font-size: 11px; }
+/* Long text (e.g. tonight's meal) must shrink inside its tile, never push the grid off the screen */
+.tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tile { min-width: 0; overflow: hidden; }
+.tile .top { min-width: 0; gap: 8px; }
+.tile .val { min-width: 0; }
+@media (min-width: 760px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
