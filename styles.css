@@ -1140,3 +1140,5 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .tile .top { min-width: 0; gap: 8px; }
 .tile .val { min-width: 0; }
 @media (min-width: 760px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* The real date field sits under the "Pick a date" chip; the chip opens it */
+.ao-date input { pointer-events: none; }

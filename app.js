@@ -1585,7 +1585,7 @@ function workDueChips(l) {
   const dueRow = `<div class="ao-row"><span class="ao-k">${gift ? 'By' : 'Due'}</span><div class="ao-chips">
       <button class="chip ${on ? '' : 'on'}" data-a="setWorkDue" data-id="${l.id}" data-v="">No date</button>
       ${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${on === k ? 'on' : ''}" data-a="setWorkDue" data-id="${l.id}" data-v="${k}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}
-      <label class="chip ao-date ${custom ? 'on' : ''}">${icon('cal', 14, 2.2)} ${custom ? fmtDue(custom) : 'Pick a date'}<input type="date" value="${custom}" data-change="qaDate" data-id="${l.id}" aria-label="Pick a due date"></label></div></div>`;
+      <button class="chip ao-date ${custom ? 'on' : ''}" data-a="qaPickDate" data-id="${l.id}">${icon('cal', 14, 2.2)} ${custom ? fmtDue(custom) : 'Pick a date'}<input type="date" value="${custom}" data-change="qaDate" data-id="${l.id}" tabindex="-1" aria-hidden="true"></button></div></div>`;
   const rep = ui('qrep-' + l.id, '');
   const repRow = l.type === 'christmas' ? '' : `<div class="ao-row"><span class="ao-k">Repeat</span><div class="ao-chips"><label class="chip ao-sel ${rep ? 'on' : ''}">↻ ${REPEATS.find(([k]) => k === rep)[1]}<select data-change="qaRepeat" data-id="${l.id}" aria-label="Repeat">${REPEATS.map(([k, n]) => `<option value="${k}" ${k === rep ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${rep && !on ? '<span class="ao-note">Comes back after it’s done</span>' : rep ? '<span class="ao-note">Comes back the day before</span>' : ''}</div></div>`;
   const pri = +ui('qpri-' + l.id, 0);
@@ -3060,6 +3060,12 @@ const A = {
   tickFor: async (el) => { const it = getItem(el.dataset.id); await tickPart(it, getList(it.list_id), el.dataset.m); renderSheets(true); },
   finishAll: async (el) => { const it = getItem(el.dataset.id); await finishAll(it, getList(it.list_id), !it.done); renderSheets(true); },
   qaAddBtn: (el) => { const q = document.getElementById('qa-' + el.dataset.id); if (q && q.value.trim()) ENTER.quickAdd(q); else if (q) q.focus(); },
+  // Open the date picker (laptops don't open it from a hidden field, so ask for it directly)
+  qaPickDate: (el) => {
+    const inp = el.querySelector('input[type=date]');
+    if (!inp) return;
+    try { inp.showPicker(); } catch { inp.style.pointerEvents = 'auto'; inp.focus(); inp.click(); }
+  },
   qaPri: (el) => { S.ui['qpri-' + el.dataset.id] = +el.dataset.v; qaRedraw(el.dataset.id); },
   qaStatus: (el) => { S.ui['qst-' + el.dataset.id] = el.dataset.v; qaRedraw(el.dataset.id); },
   qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
