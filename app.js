@@ -266,7 +266,7 @@ const sortItems = (a, b) => a.position - b.position;
    ============================================================ */
 const TABLES = ['members', 'lists', 'list_access', 'items', 'meal_slots', 'meal_presence', 'notifications'];
 // Added in the November update — the app keeps working if they're not set up yet
-const OPTIONAL = ['gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions', 'budget_refs'];
+const OPTIONAL = ['deleted_items', 'gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions', 'budget_refs'];
 
 class SupaStore {
   constructor() {
@@ -404,6 +404,8 @@ class DemoStore {
       budget_entries: budget ? db.budget_entries || [] : [],
       budget_recurring: budget ? db.budget_recurring || [] : [],
       budget_transactions: budget ? db.budget_transactions || [] : [],
+      budget_refs: budget ? db.budget_refs || [] : [],
+      deleted_items: (db.deleted_items || []).filter((b) => ids.has(b.list_id) && !(b.hidden_from || []).includes(me)),
       missing: [],
       meal_slots: db.meal_slots.filter((m) => ids.has(m.list_id)),
       meal_presence: db.meal_presence.filter((m) => ids.has(m.list_id)),
@@ -1348,7 +1350,7 @@ function listView(id) {
   if (!l) return `<div class="nav"><button class="back" data-a="go" data-h="#/">${icon('chevL', 22, 2.4)}Lists</button></div><div class="empty"><div class="big">List not found</div>It may have been deleted, or you’re no longer on it.</div>`;
   const people = listMembers(l).map((m) => m.id);
   const head = `<div class="nav">
-      <button class="back" data-a="go" data-h="#/">${icon('chevL', 22, 2.4)}Lists</button>
+      <button class="back" data-a="go" data-h="#/">${icon('chevL', 22, 2.4)}Back</button>
       <div class="actions">
         <button data-a="share" data-id="${l.id}" aria-label="Sharing">${avatarStack(people, 28)}</button>
         ${EXPORT_TYPES.includes(l.type) ? `<button class="icon-btn" data-a="exportList" data-id="${l.id}" aria-label="Send this list">${icon('send', 20, 2.2)}</button>` : ''}
@@ -1357,7 +1359,7 @@ function listView(id) {
     <div class="eyebrow" style="color:${isLight(listColour(l)) ? `color-mix(in srgb, ${listColour(l)} 55%, var(--label))` : listColour(l)}">${TYPES[l.type].name}${isOwner(l) ? '' : ' · ' + esc(memberName(l.owner)) + '’s list'}</div>
     <h1 class="large">${esc(l.title)}</h1>${['packing', 'sleep'].includes(l.type) ? '' : listCountdowns(l)}`;
   const body = { shopping: shoppingView, todo: todoView, work: workView, christmas: christmasView, packing: packingView, meals: mealsView, notice: noticeView, watch: watchView, sleep: sleepView }[l.type](l);
-  return `<div style="--c:${listColour(l)}">${head}${body}</div>`;
+  return `<div style="--c:${listColour(l)}">${head}${body}${l.type === 'sleep' ? '' : binLink(l)}</div>`;
 }
 
 function itemRow(it, l, opts = {}) {
@@ -1947,7 +1949,7 @@ function watchSheet(s) {
   const it = s.id ? getItem(s.id) : null;
   const canDel = it && (isAdmin(l) || it.created_by === S.me);
   const sport = ['sport', 'event'].includes(d.kind);
-  let html = head(it ? (sport ? 'Event' : KIND[d.kind].n) : 'Add to watchlist', it ? (canDel ? '<button class="txt danger" data-a="deleteWatch">Delete</button>' : '<button class="txt" data-a="closeSheet">Cancel</button>') : undefined,
+  let html = head(it ? (sport ? 'Event' : KIND[d.kind].n) : 'Add to watchlist', it ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined,
     `<button class="txt r" data-a="saveWatch" ${d.text.trim() ? '' : 'disabled style="opacity:.4"'}>${it ? 'Save' : 'Add'}</button>`);
   if (!it && !sport) {
     html += `<div class="w-search"><input id="ws-q" class="big-input" placeholder="Search films & series…" value="${esc(s.q || '')}" data-input="watchQ" data-enter="watchSearch" enterkeyhint="search" autocomplete="off"><button class="btn tinted" style="--c:${listColour(l)}" data-a="watchSearch">${s.busy === 'search' ? '…' : 'Search'}</button></div>`;
@@ -1983,6 +1985,7 @@ function watchSheet(s) {
     ${d.time ? `<div class="section-label"><span>Remind me</span><span class="muted">${d.assignees.includes(S.me) ? '' : 'add yourself to Watch with'}</span></div>
     <div class="past-chips"><button class="chip ${d.remind === undefined ? 'on' : ''}" data-a="watchRemind" data-v="">As usual (${myLead(l) ? remindLabel(myLead(l)) : 'off'})</button>${REMIND_OPTS.map(([v, n]) => `<button class="chip ${d.remind === v ? 'on' : ''}" data-a="watchRemind" data-v="${v}">${v ? n + ' before' : 'Off'}</button>`).join('')}</div>` : ''}
     <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
+  if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteWatch">${icon('trash', 18, 2.2)} Remove from the watchlist</button>`;
   if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · watched${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
   return html;
 }
@@ -2095,13 +2098,14 @@ function sleepSheet(s) {
   const d = s.draft;
   const ok = d.start && d.end && new Date(d.end) > new Date(d.start);
   const mins = ok ? (new Date(d.end) - new Date(d.start)) / 60000 : 0;
-  return head(s.id ? 'Edit night' : 'Add a night', s.id ? '<button class="txt danger" data-a="sleepDel">Delete</button>' : undefined, `<button class="txt r" data-a="sleepSave" ${ok ? '' : 'disabled style="opacity:.4"'}>Save</button>`) + `
+  return head(s.id ? 'Edit night' : 'Add a night', s.id ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined, `<button class="txt r" data-a="sleepSave" ${ok ? '' : 'disabled style="opacity:.4"'}>Save</button>`) + `
     <div class="group" style="margin-top:6px">
       <div class="field"><label>Went to sleep</label><input type="datetime-local" value="${d.start}" data-input="sleepField" data-f="start"></div>
       <div class="field"><label>Woke up</label><input type="datetime-local" value="${d.end}" data-input="sleepField" data-f="end"></div>
     </div>
     <div class="sl-preview">${ok ? dur(mins) : d.start && d.end ? 'Waking up must be after going to sleep' : ''}</div>
-    <div class="group"><textarea class="textarea" placeholder="Notes (optional)" data-input="sleepField" data-f="notes">${esc(d.notes || '')}</textarea></div>`;
+    <div class="group"><textarea class="textarea" placeholder="Notes (optional)" data-input="sleepField" data-f="notes">${esc(d.notes || '')}</textarea></div>
+    ${s.id ? `<button class="btn delete-btn" data-a="sleepDel">${icon('trash', 18, 2.2)} Delete this night</button>` : ''}`;
 }
 setInterval(() => { document.querySelectorAll('[data-sleeptick]').forEach((el) => { el.textContent = dur((Date.now() - new Date(el.dataset.sleeptick)) / 60000); }); }, 20000);
 
@@ -2291,6 +2295,95 @@ function exportSheet(s) {
     <p class="hint">WhatsApp opens with the message ready — pick who to send it to.</p>`;
   return html;
 }
+/* ---------- Recently deleted: deleted items wait here so a mistake can be undone ---------- */
+const BIN_DAYS = 30;
+const binOf = (listId) => (S.data.deleted_items || []).filter((b) => b.list_id === listId && !(b.hidden_from || []).includes(S.me)).sort((a, b) => String(b.deleted_at).localeCompare(String(a.deleted_at)));
+let lastBinned = null;
+function familyOf(it) { const out = [it]; for (const c of childrenOf(it.id)) out.push(...familyOf(c)); return out; }
+// Delete items (and their sub-tasks), keeping a copy in Recently deleted
+async function binItems(items, quiet) {
+  const tops = items.filter((i) => !items.some((p) => p.id === i.parent_id));
+  const saved = [];
+  for (const it of tops) {
+    const rows = familyOf(it).map((r) => ({ ...r }));
+    const gift = giftOf(it.id);
+    const entry = { id: it.id, list_id: it.list_id, item: { rows, gift: gift ? { ...gift } : null }, hidden_from: [...(it.hidden_from || [])], deleted_by: S.me, deleted_at: new Date().toISOString() };
+    if (!missing('deleted_items')) { try { await ins('deleted_items', entry); } catch { /* keep going: undo still works from memory */ } }
+    saved.push(entry);
+    await del('items', { id: it.id });
+  }
+  lastBinned = saved;
+  if (!quiet) toast(saved.length === 1 ? `Deleted “${saved[0].item.rows[0].text.slice(0, 40)}”` : `Deleted ${saved.length} items`, { label: 'Undo', fn: () => restoreBinned(saved) });
+  return saved;
+}
+async function restoreBinned(entries) {
+  for (const e of entries) {
+    const rows = e.item.rows.map((r) => { const x = { ...r }; delete x.gift; return x; });
+    try { await ins('items', rows); } catch (err) { toast('Couldn’t bring it back — it may have been restored already'); continue; }
+    if (e.item.gift && !missing('gift_status')) { try { await ups('gift_status', e.item.gift, 'item_id'); } catch { /* */ } }
+    if (!missing('deleted_items')) { try { await del('deleted_items', { id: e.id }); } catch { /* */ } }
+  }
+  toast(entries.length === 1 ? 'Restored' : `Restored ${entries.length} items`);
+}
+function binSheet(s) {
+  const l = getList(s.listId), bin = binOf(s.listId);
+  let html = head('Recently deleted', '<span></span>');
+  if (!bin.length) return html + '<div class="empty"><div class="big">Nothing here</div>Deleted items wait here for 30 days so you can bring them back.</div>';
+  html += `<p class="hint" style="margin-top:0">Deleted from ${esc(l?.title || 'this list')} in the last ${BIN_DAYS} days. Tap Restore to put one back.</p><div class="group">`;
+  for (const b of bin) {
+    const r = b.item.rows[0], n = b.item.rows.length - 1;
+    html += `<div class="row"><div class="row-main"><div class="row-title">${esc(r.text)}</div><div class="row-meta"><span>${esc(memberName(b.deleted_by))} · ${timeAgo(b.deleted_at)}</span>${n ? `<span>+${n} sub-task${n === 1 ? '' : 's'}</span>` : ''}</div></div><button class="pill-btn" data-a="binRestore" data-id="${b.id}">Restore</button></div>`;
+  }
+  html += `</div><button class="link-btn danger-link" data-a="binEmpty" data-id="${s.listId}">Delete these for good</button>`;
+  return html;
+}
+const binLink = (l) => { const n = binOf(l.id).length; return n ? `<button class="link-btn bin-link" data-a="openBin" data-id="${l.id}">${icon('trash', 15, 2.2)} Recently deleted · ${n}</button>` : ''; };
+async function purgeBin() {
+  if (missing('deleted_items') || !S.data.deleted_items) return;
+  const cut = new Date(Date.now() - BIN_DAYS * 864e5).toISOString();
+  for (const b of S.data.deleted_items.filter((x) => x.deleted_at < cut)) { try { await del('deleted_items', { id: b.id }); } catch { /* */ } }
+}
+
+/* ---------- Swipe left on an item to delete it ---------- */
+const SWIPE = { row: null, x: 0, y: 0, dx: 0, on: false, until: 0 };
+document.addEventListener('touchstart', (e) => {
+  const t = e.touches[0], row = e.target.closest?.('.row.item[data-iid]');
+  if (e.touches.length !== 1 || !row || e.target.closest('input, textarea, select, .switch')) { SWIPE.row = null; return; }
+  const it = getItem(row.dataset.iid), l = it && getList(it.list_id);
+  if (!it || !(isAdmin(l) || it.created_by === S.me)) { SWIPE.row = null; return; }
+  Object.assign(SWIPE, { row, x: t.clientX, y: t.clientY, dx: 0, on: false });
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!SWIPE.row || DRAG.active) return;
+  const t = e.touches[0], dx = t.clientX - SWIPE.x, dy = t.clientY - SWIPE.y;
+  if (!SWIPE.on) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { SWIPE.row = null; return; } // scrolling
+    if (dx < -14 && Math.abs(dx) > Math.abs(dy) * 1.4) { SWIPE.on = true; cancelPress(); SWIPE.row.classList.add('swiping'); }
+    else return;
+  }
+  if (e.cancelable) e.preventDefault();
+  SWIPE.dx = Math.min(0, dx);
+  SWIPE.row.style.transform = `translateX(${SWIPE.dx}px)`;
+  SWIPE.row.classList.toggle('swipe-go', SWIPE.dx < -100);
+}, { passive: false });
+function swipeEnd() {
+  const row = SWIPE.row; SWIPE.row = null;
+  if (!row || !SWIPE.on) return;
+  SWIPE.until = Date.now() + 400; // don't treat the end of a swipe as a tap
+  if (SWIPE.dx < -100) {
+    row.style.transition = 'transform .18s ease-in'; row.style.transform = 'translateX(-110%)';
+    const it = getItem(row.dataset.iid);
+    if (navigator.vibrate) navigator.vibrate(10);
+    setTimeout(() => { if (it) binItems([it]); }, 160);
+  } else {
+    row.style.transition = 'transform .2s ease-out'; row.style.transform = '';
+    setTimeout(() => { row.classList.remove('swiping', 'swipe-go'); row.style.transition = ''; }, 220);
+  }
+}
+document.addEventListener('touchend', swipeEnd);
+document.addEventListener('touchcancel', swipeEnd);
+document.addEventListener('click', (e) => { if (Date.now() < SWIPE.until) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 /* ============================================================
    Sheets
    ============================================================ */
@@ -2323,6 +2416,7 @@ function sheetHtml(s) {
     case 'newList': return newListSheet(s);
     case 'share': return shareSheet(s);
     case 'listMenu': return listMenuSheet(s);
+    case 'bin': return binSheet(s);
     case 'export': return exportSheet(s);
     case 'item': return itemSheet(s);
     case 'meal': return mealSheet(s);
@@ -2432,7 +2526,7 @@ function itemSheet(s) {
   const allOn = people.every((m) => it.assignees.includes(m.id));
   const parent = it.parent_id ? getItem(it.parent_id) : null;
   let html = head(parent ? 'Sub-task' : T === 'shopping' ? 'Item' : T === 'christmas' ? 'Gift' : 'Task',
-    canDelete ? `<button class="txt danger" data-a="deleteItem" data-id="${it.id}">Delete</button>` : '<span></span>');
+    parent ? `<button class="txt back-txt" data-a="openItem" data-id="${parent.id}">${icon('chevL', 18, 2.6)}Back</button>` : `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>`);
   if (parent) html += `<button class="link-btn" data-a="openItem" data-id="${parent.id}" style="padding-top:0">↑ ${esc(parent.text)}</button>`;
   html += `<textarea class="big-input" id="it-text" rows="1" data-change="itemText" data-id="${it.id}">${esc(it.text)}</textarea>`;
 
@@ -2514,6 +2608,7 @@ function itemSheet(s) {
 
   html += `<div class="section-label">${T === 'christmas' && !parent ? 'Notes — everyone on the list can see' : 'Notes'}</div><div class="group"><textarea class="textarea" placeholder="Add notes" data-change="itemField" data-f="notes" data-id="${it.id}">${esc(it.notes || '')}</textarea></div>`;
   html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done && it.done_by ? ` · ticked by ${esc(memberName(it.done_by))}` : ''}</p>`;
+  if (canDelete) html += `<button class="btn delete-btn" data-a="deleteItem" data-id="${it.id}">${icon('trash', 18, 2.2)} Delete ${parent ? 'sub-task' : T === 'shopping' ? 'item' : T === 'christmas' ? 'gift' : 'task'}</button><p class="hint" style="text-align:center;margin-top:6px">You can bring it back from Recently deleted for ${BIN_DAYS} days.</p>`;
   return html;
 }
 
@@ -2553,7 +2648,7 @@ function noticeSheet(s) {
       ${!seen.includes(S.me) ? `<div style="margin-top:16px"><button class="btn" data-a="seen" data-id="${it.id}">Mark as seen</button></div>` : ''}`;
   }
   const ok = d.text.trim();
-  return head(editing ? 'Edit note' : 'New note', editing ? `<button class="txt danger" data-a="deleteNotice">Delete</button>` : undefined, `<button class="txt r" data-a="saveNotice" ${ok ? '' : 'disabled style="opacity:.4"'}>${editing ? 'Save' : 'Post'}</button>`) + `
+  return head(editing ? 'Edit note' : 'New note', editing ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined, `<button class="txt r" data-a="saveNotice" ${ok ? '' : 'disabled style="opacity:.4"'}>${editing ? 'Save' : 'Post'}</button>`) + `
     <input class="big-input" id="nt-text" value="${esc(d.text)}" placeholder="Headline" data-input="noticeField" data-f="text" autocomplete="off" style="margin-top:6px">
     <div class="group" style="margin-top:10px"><textarea class="textarea" style="min-height:120px" placeholder="Write the note…" data-input="noticeField" data-f="notes">${esc(d.notes)}</textarea></div>
     <div class="section-label">Colour</div>${swatchHtml(d.colour, 'data-a="noticeColour"')}
@@ -3161,7 +3256,7 @@ const A = {
     if (!await ask(`Remove ${done.length} completed item${done.length === 1 ? '' : 's'}?`, 'Remove', true)) return;
     if (topSheet()?.kind === 'listMenu') S.sheets.pop();
     if (l.type === 'shopping') return clearShopping(l, done);
-    for (const i of done) await del('items', { id: i.id });
+    await binItems(done);
   },
   unpack: async (el) => {
     const l = getList(el.dataset.id);
@@ -3198,12 +3293,16 @@ const A = {
     if (t && t.kind === 'item') { t.id = it.id; t.fresh = false; renderSheets(true); return; }
     openSheet({ kind: 'item', id: it.id });
   },
+  openBin: (el) => { purgeBin(); openSheet({ kind: 'bin', listId: el.dataset.id }); },
+  binRestore: async (el) => { const b = (S.data.deleted_items || []).find((x) => x.id === el.dataset.id); if (b) await restoreBinned([b]); renderSheets(true); },
+  binEmpty: async (el) => { const bin = binOf(el.dataset.id); if (!bin.length || !await ask(`Delete ${bin.length} item${bin.length === 1 ? '' : 's'} for good? This can’t be undone.`, 'Delete for good', true)) return; for (const b of bin) await del('deleted_items', { id: b.id }); renderSheets(true); },
   deleteItem: async (el) => {
     const it = getItem(el.dataset.id);
     const parent = it.parent_id;
     if (childrenOf(it.id).length && !await ask('Delete this and its sub-tasks?', 'Delete', true)) return;
     if (parent) topSheet().id = parent; else S.sheets.pop();
-    await del('items', { id: it.id });
+    renderSheets(true);
+    await binItems([it]);
     renderSheets(true);
   },
   assign: (el) => {
@@ -3328,9 +3427,8 @@ const A = {
   },
   deleteNotice: async () => {
     const s = topSheet();
-    if (!await ask('Delete this note for everyone?', 'Delete', true)) return;
-    S.sheets.pop();
-    await del('items', { id: s.id });
+    S.sheets.pop(); renderSheets(true);
+    await binItems([getItem(s.id)]);
   },
   seen: async (el) => {
     const it = getItem(el.dataset.id);
@@ -5475,12 +5573,19 @@ const askText = (title, placeholder) => ask(title, 'OK', false, true, placeholde
    Toast
    ============================================================ */
 let toastTimer;
-function toast(msg) {
+function toast(msg, action) {
   const t = $('#toast');
   t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-act'; b.textContent = action.label;
+    b.onclick = (e) => { e.stopPropagation(); t.classList.remove('show'); action.fn(); };
+    t.appendChild(b);
+  }
+  t.classList.toggle('has-act', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2800);
 }
 
 /* ============================================================
@@ -5656,15 +5761,14 @@ Object.assign(A, {
   },
   deleteWatch: async () => {
     const s = topSheet();
-    if (!await ask('Remove this from the watchlist?', 'Remove', true)) return;
     S.sheets.pop(); renderSheets(true);
-    await del('items', { id: s.id });
+    await binItems([getItem(s.id)]);
   },
   clearPastEvents: async (el) => {
     const l = getList(el.dataset.id);
     const gone = itemsOf(l.id).filter((i) => !i.done && i.due && i.due < today() && !['film', 'series'].includes(i.data?.kind || 'film'));
     if (!gone.length || !await ask(`Remove ${gone.length} past event${gone.length === 1 ? '' : 's'}?`, 'Remove', true)) return;
-    for (const i of gone) await del('items', { id: i.id });
+    await binItems(gone);
   },
   fixtures: (el) => openSheet({ kind: 'fixtures', listId: el.dataset.id, months: 3, sel: {}, with: [S.me], preset: null, custom: '' }),
   fixPreset: (el) => { const s = topSheet(); s.preset = s.preset === el.dataset.v ? null : el.dataset.v; s.custom = ''; s.events = null; s.months = el.dataset.v === 'Formula 1' ? 12 : s.months; renderSheets(true); },

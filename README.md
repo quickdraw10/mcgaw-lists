@@ -195,3 +195,6 @@ Setup: run `supabase/budget-trust.sql`.
 ## Sleep log notifications
 At bedtime (21:30 unless changed in the Sleep log) the phone gets "Going to sleep? Tap here" — tapping it starts the timer. Once it's running, "Asleep since 23:10 — tap here when you wake up" stays on the lock screen until tapped; tapping stops the timer. Still running at 10:30? One more nudge. Each new sleep notification replaces the last.
 Setup: run `supabase/sleep-nudges.sql`, and redeploy `send-push` with the latest `supabase/functions/send-push/index.ts`.
+
+## Deleting, undo and Recently deleted
+Swipe an item to the left to delete it (or use Delete at the bottom of the item). A toast offers **Undo**, and deleted items wait in **Recently deleted** (at the bottom of the list, only shown when there's something in it) for 30 days. Gifts stay hidden from the person they're for. Setup: run `supabase/deleted-items.sql`.

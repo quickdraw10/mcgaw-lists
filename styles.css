@@ -1142,3 +1142,18 @@ select option:checked { background-color: var(--accent); color: #fff; }
 @media (min-width: 760px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 /* The real date field sits under the "Pick a date" chip; the chip opens it */
 .ao-date input { pointer-events: none; }
+
+/* Back buttons, delete at the bottom, swipe to delete, recently deleted */
+.txt.back-txt { display: inline-flex; align-items: center; gap: 2px; color: var(--accent); }
+.btn.delete-btn { margin-top: 22px; background: color-mix(in srgb, #FF3B30 12%, var(--card)) !important; color: #FF3B30 !important; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.row.item { position: relative; }
+.row.item.swiping { z-index: 2; background: var(--card); }
+.row.item.swiping::after { content: "Delete"; position: absolute; top: 0; bottom: 0; left: 100%; width: 100vw; display: flex; align-items: center; padding-left: 22px; background: #8E8E93; color: #fff; font-weight: 700; font-size: 16px; transition: background .15s; }
+.row.item.swipe-go::after { background: #FF3B30; }
+.group:has(.row.item.swiping) { overflow: hidden; }
+.bin-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px; color: var(--label2) !important; font-size: 14px; }
+.pill-btn { flex: none; padding: 7px 14px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font: inherit; font-size: 14px; font-weight: 700; }
+#toast.has-act { display: flex; align-items: center; gap: 14px; padding-right: 8px; }
+.toast-act { padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #fff; font: inherit; font-size: 14px; font-weight: 700; }
+#toast.has-act { text-align: left; width: max-content; max-width: min(360px, calc(100% - 32px)); border-radius: 18px; }
+.toast-act { flex: none; white-space: nowrap; }
