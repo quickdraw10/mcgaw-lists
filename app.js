@@ -1594,7 +1594,8 @@ function workDueChips(l) {
   const priRow = ['todo', 'work'].includes(l.type) ? `<div class="ao-row"><span class="ao-k">Priority</span><div class="ao-chips">${PRI_ORDER.slice().reverse().map((v) => { const p = PRIORITY.find((x) => x.v === v); return `<button class="chip ${pri === v ? 'on' : ''} ${p.cls ? 'pri-' + p.cls : ''}" data-a="qaPri" data-id="${l.id}" data-v="${v}">${p.label}</button>`; }).join('')}</div></div>` : '';
   const stv = ui('qst-' + l.id, 'todo');
   const stRow = l.type === 'work' ? `<div class="ao-row"><span class="ao-k">Status</span><div class="ao-chips">${[['todo', 'To do'], ['doing', 'Doing']].map(([k, n]) => `<button class="chip ${stv === k ? 'on' : ''}" data-a="qaStatus" data-id="${l.id}" data-v="${k}">${n}</button>`).join('')}</div></div>` : '';
-  return `<div class="add-opts">${whoRow}${dueRow}${priRow}${stRow}${repRow}</div>`;
+  // Gift lists: no deadline when adding an idea
+  return `<div class="add-opts">${whoRow}${gift ? '' : dueRow}${priRow}${stRow}${repRow}</div>`;
 }
 // Re-draw without losing what's half-typed in the add bar
 function qaRedraw(id) {
@@ -3733,7 +3734,7 @@ const ENTER = {
     if (l.type === 'christmas') {
       const f = ui('for-' + l.id, null);
       const hide = f && member(f) && f !== S.me && listMembers(l).some((m) => m.id === f) ? [f] : [];
-      const buyer = qaWho(l)[0] || null, due = qaDue(l);
+      const buyer = qaWho(l)[0] || null, due = null;
       delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = '';
       const row = newItem(l, raw, { data: { for: f }, hidden_from: hide, due });
       await ins('items', row);
