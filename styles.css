@@ -1158,3 +1158,4 @@ select option:checked { background-color: var(--accent); color: #fff; }
 #toast.has-act { text-align: left; width: max-content; max-width: min(360px, calc(100% - 32px)); border-radius: 18px; }
 .toast-act { flex: none; white-space: nowrap; }
 .buyer-names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.pill-btn.danger-pill { margin-left: 6px; background: color-mix(in srgb, #FF3B30 12%, transparent); color: #FF3B30; }

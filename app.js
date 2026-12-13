@@ -633,15 +633,35 @@ const isMyWish = (it) => it.data?.for === S.me;
 // Buyers who aren't in the app (Grandma, Auntie Sue…): remembered on the gift lists so they come back as suggestions
 const buyerLabel = (g) => (g?.buyer ? memberName(g.buyer) : g?.buyer_name || '');
 function buyerNames() {
-  const names = new Set();
-  for (const l of S.data.lists.filter((x) => x.type === 'christmas')) for (const n of l.settings?.buyers || []) names.add(n);
+  const names = new Set(), hidden = new Set();
+  const gls = S.data.lists.filter((x) => x.type === 'christmas');
+  for (const l of gls) for (const n of l.settings?.hiddenBuyers || []) hidden.add(n.toLowerCase());
+  for (const l of gls) for (const n of l.settings?.buyers || []) names.add(n);
   for (const g of S.data.gift_status || []) if (g.buyer_name) names.add(g.buyer_name);
-  return [...names].sort((a, b) => a.localeCompare(b));
+  return [...names].filter((n) => !hidden.has(n.toLowerCase())).sort((a, b) => a.localeCompare(b));
+}
+// Fix a spelling everywhere it's used, or take a name off the suggestions
+async function renameBuyer(from, to) {
+  for (const l of S.data.lists.filter((x) => x.type === 'christmas' && isAdmin(x))) {
+    const b = l.settings?.buyers || [], h = l.settings?.hiddenBuyers || [];
+    const nb = [...new Set(b.map((n) => (n === from ? to : n)))], nh = h.filter((n) => n.toLowerCase() !== to.toLowerCase());
+    if (nb.join() !== b.join() || nh.length !== h.length) { try { await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), buyers: nb, hiddenBuyers: nh } }); } catch { /* */ } }
+  }
+  for (const g of (S.data.gift_status || []).filter((x) => x.buyer_name === from)) {
+    try { await upd('gift_status', { item_id: g.item_id }, { buyer_name: to, updated_by: S.me, updated_at: new Date().toISOString() }); } catch { /* */ }
+  }
+}
+async function hideBuyer(name) {
+  for (const l of S.data.lists.filter((x) => x.type === 'christmas' && isAdmin(x))) {
+    const b = (l.settings?.buyers || []).filter((n) => n !== name), h = [...new Set([...(l.settings?.hiddenBuyers || []), name])];
+    try { await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), buyers: b, hiddenBuyers: h } }); } catch { /* */ }
+  }
 }
 async function rememberBuyer(l, name) {
-  const cur = l.settings?.buyers || [];
-  if (cur.some((n) => n.toLowerCase() === name.toLowerCase())) return;
-  try { await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), buyers: [...cur, name].slice(-30) } }); } catch { /* only admins can change list settings — still saved on the gift */ }
+  const cur = l.settings?.buyers || [], hid = l.settings?.hiddenBuyers || [];
+  const unhide = hid.filter((n) => n.toLowerCase() !== name.toLowerCase());
+  if (cur.some((n) => n.toLowerCase() === name.toLowerCase()) && unhide.length === hid.length) return;
+  try { await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), buyers: [...new Set([...cur, name])].slice(-30), hiddenBuyers: unhide } }); } catch { /* only admins can change list settings — still saved on the gift */ }
 }
 const canBudget = () => !!member(S.me)?.can_budget;
 const missing = (t) => (S.data.missing || []).includes(t);
@@ -2434,7 +2454,11 @@ function sheetHtml(s) {
     case 'bin': return binSheet(s);
     case 'buyerName': { const names = buyerNames(); return head('Who’s buying it?', undefined, '<button class="txt r" data-a="buyerSave">Save</button>') + `
       <div class="group"><input id="bn-name" class="big-input" placeholder="e.g. Grandma, Auntie Sue" maxlength="40" data-enter="buyerSave" autocomplete="off"></div>
-      ${names.length ? `<div class="section-label">Used before</div><div class="buyer-names">${names.map((n) => `<button class="chip" data-a="buyerPick" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      ${names.length ? `<div class="section-label"><span>Used before</span><button data-a="buyerManage">${s.manage ? 'Done' : 'Edit'}</button></div>
+        ${s.manage ? `<div class="group">${names.map((n) => s.edit === n ? `<div class="row"><input id="bn-edit" class="scan-in" value="${esc(n)}" maxlength="40" data-enter="buyerRename" autocomplete="off" style="flex:1"><button class="pill-btn" data-a="buyerRename">Save</button></div>`
+          : `<div class="row"><div class="row-main" style="cursor:default"><div class="row-title">${esc(n)}</div></div><button class="pill-btn" data-a="buyerEdit" data-n="${esc(n)}">Rename</button><button class="pill-btn danger-pill" data-a="buyerHide" data-n="${esc(n)}">Remove</button></div>`).join('')}</div>
+          <p class="hint">Rename fixes the spelling on every gift. Remove just takes a name off the suggestions — gifts already marked keep it.</p>`
+        : `<div class="buyer-names">${names.map((n) => `<button class="chip" data-a="buyerPick" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`}` : ''}
       <p class="hint">For someone who isn’t in the app. They’re remembered so they appear next time. Never shown to the person the gift is for.</p>`; }
     case 'export': return exportSheet(s);
     case 'item': return itemSheet(s);
@@ -2607,7 +2631,7 @@ function itemSheet(s) {
       <div class="group">
         <div class="field"><label>Status</label><div class="seg" style="flex:1">${Object.entries(GIFT_STATUS).map(([k, v]) => `<button class="${(g.status || 'idea') === k ? 'on' : ''}" data-a="giftStatus" data-id="${it.id}" data-v="${k}">${v}</button>`).join('')}</div></div>
         <div class="field col"><label>Who’s buying it</label><div class="who">${people.filter((m) => m.id !== it.data?.for).map((m) => `<button class="${g.buyer === m.id ? 'on' : ''}" data-a="giftBuyer" data-id="${it.id}" data-m="${m.id}">${avatar(m.id, 40)}${esc(m.name)}</button>`).join('')}</div>
-          <div class="buyer-names">${[...new Set([...buyerNames(), ...(g.buyer_name ? [g.buyer_name] : [])])].map((n) => `<button class="chip ${g.buyer_name === n ? 'on' : ''}" data-a="giftBuyerName" data-id="${it.id}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<button class="chip" data-a="buyerOther" data-id="${it.id}">+ Other</button></div></div>
+          <div class="buyer-names">${[...new Set([...buyerNames(), ...(g.buyer_name ? [g.buyer_name] : [])])].map((n) => `<button class="chip ${g.buyer_name === n ? 'on' : ''}" data-a="giftBuyerName" data-id="${it.id}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<button class="chip" data-a="buyerOther" data-id="${it.id}">+ Other</button>${buyerNames().length ? `<button class="link-btn" style="padding:6px 4px" data-a="buyerOther" data-id="${it.id}" data-manage="1">Edit names</button>` : ''}</div></div>
         <textarea class="textarea" style="min-height:64px;border-top:.5px solid var(--sep)" placeholder="Private note — where it’s from, where it’s hidden…" data-change="giftNote" data-id="${it.id}">${esc(g.note || '')}</textarea>
       </div>
       ${forM ? `<p class="hint">${esc(forM.name)} can${(it.hidden_from || []).includes(forM.id) ? '’t see this gift at all' : ' see this idea, but never its status, buyer or private note'}.</p>` : ''}`;
@@ -3346,7 +3370,7 @@ const A = {
   },
   setPriority: (el) => { upd('items', { id: el.dataset.id }, { priority: +el.dataset.v }); renderSheets(true); },
   giftBuyerName: (el) => { const it = getItem(el.dataset.id), g = giftOf(it.id) || {}; setGift(it, g.buyer_name === el.dataset.n ? { buyer: null, buyer_name: null } : { buyer_name: el.dataset.n }); renderSheets(true); },
-  buyerOther: (el) => openSheet({ kind: 'buyerName', itemId: el.dataset.id || null, listId: el.dataset.l || getItem(el.dataset.id)?.list_id, focus: 'bn-name' }),
+  buyerOther: (el) => openSheet({ kind: 'buyerName', itemId: el.dataset.id || null, listId: el.dataset.l || getItem(el.dataset.id)?.list_id, focus: el.dataset.manage ? null : 'bn-name', manage: !!el.dataset.manage }),
   buyerSave: async () => {
     const s = topSheet(), name = ($('#bn-name')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     if (!name) return;
@@ -3359,6 +3383,16 @@ const A = {
     if (l) await rememberBuyer(l, name);
     render(); renderSheets(true);
   },
+  buyerManage: () => { const s = topSheet(); s.manage = !s.manage; s.edit = null; renderSheets(true); },
+  buyerEdit: (el) => { const s = topSheet(); s.edit = el.dataset.n; renderSheets(true); setTimeout(() => $('#bn-edit')?.focus(), 50); },
+  buyerRename: async () => {
+    const s = topSheet(), to = ($('#bn-edit')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 40), from = s.edit;
+    if (!to || !from) return;
+    s.edit = null;
+    if (to !== from) { await renameBuyer(from, to); toast(`Renamed to ${to}`); }
+    renderSheets(true); render();
+  },
+  buyerHide: async (el) => { await hideBuyer(el.dataset.n); toast(`${el.dataset.n} removed from suggestions`); renderSheets(true); render(); },
   buyerPick: (el) => { const s = topSheet(); const i = $('#bn-name'); if (i) i.value = el.dataset.n; A.buyerSave(); },
   giftBuyer: (el) => { const it = getItem(el.dataset.id), g = giftOf(it.id) || {}; setGift(it, { buyer: g.buyer === el.dataset.m ? null : el.dataset.m }); renderSheets(true); },
   workStatus: (el) => { const v = el.dataset.v; upd('items', { id: el.dataset.id }, { status: v, done: v === 'done', done_by: v === 'done' ? S.me : null, done_at: v === 'done' ? new Date().toISOString() : null }); renderSheets(true); },
@@ -5921,6 +5955,7 @@ Object.assign(INPUT, {
 Object.assign(ENTER, {
   watchSearch: () => A.watchSearch(),
   buyerSave: () => A.buyerSave(),
+  buyerRename: () => A.buyerRename(),
   watchSvcType: () => A.watchSvcType(),
   fixFind: () => A.fixFind(),
 });
