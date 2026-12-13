@@ -1157,3 +1157,4 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .toast-act { padding: 6px 14px; border-radius: 999px; background: var(--accent); color: #fff; font: inherit; font-size: 14px; font-weight: 700; }
 #toast.has-act { text-align: left; width: max-content; max-width: min(360px, calc(100% - 32px)); border-radius: 18px; }
 .toast-act { flex: none; white-space: nowrap; }
+.buyer-names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }

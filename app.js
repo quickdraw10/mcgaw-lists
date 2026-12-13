@@ -630,6 +630,19 @@ const listColour = (l) => l.colour || TYPES[l.type].colour;
 const giftOf = (id) => (S.data.gift_status || []).find((g) => g.item_id === id) || null;
 const giftState = (id) => giftOf(id)?.status || 'idea';
 const isMyWish = (it) => it.data?.for === S.me;
+// Buyers who aren't in the app (Grandma, Auntie Sue…): remembered on the gift lists so they come back as suggestions
+const buyerLabel = (g) => (g?.buyer ? memberName(g.buyer) : g?.buyer_name || '');
+function buyerNames() {
+  const names = new Set();
+  for (const l of S.data.lists.filter((x) => x.type === 'christmas')) for (const n of l.settings?.buyers || []) names.add(n);
+  for (const g of S.data.gift_status || []) if (g.buyer_name) names.add(g.buyer_name);
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+async function rememberBuyer(l, name) {
+  const cur = l.settings?.buyers || [];
+  if (cur.some((n) => n.toLowerCase() === name.toLowerCase())) return;
+  try { await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), buyers: [...cur, name].slice(-30) } }); } catch { /* only admins can change list settings — still saved on the gift */ }
+}
 const canBudget = () => !!member(S.me)?.can_budget;
 const missing = (t) => (S.data.missing || []).includes(t);
 
@@ -1377,7 +1390,7 @@ function itemRow(it, l, opts = {}) {
       gift = giftOf(it.id);
       const st = gift?.status || 'idea';
       meta.push(`<span class="pill ${st === 'bought' ? 'blue' : st === 'wrapped' ? 'green' : ''}">${GIFT_STATUS[st]}</span>`);
-      if (gift?.buyer) meta.push(`<span>${esc(memberName(gift.buyer))} buying</span>`);
+      if (gift?.buyer || gift?.buyer_name) meta.push(`<span>${esc(buyerLabel(gift))} buying</span>`);
     }
     if (it.data?.price) meta.push(`<span class="price">${money(+it.data.price)}</span>`);
     if ((it.hidden_from || []).length) meta.push(`<span>🤫 hidden from ${it.hidden_from.map(memberName).join(', ')}</span>`);
@@ -1582,8 +1595,9 @@ function workDueChips(l) {
   const who = qaWho(l);
   const gift = l.type === 'christmas';
   const whoRow = people.length > 1 ? `<div class="ao-row"><span class="ao-k">${gift ? 'Buyer' : 'For'}</span><div class="ao-chips">
-      <button class="chip ${who.length ? '' : 'on'}" data-a="qaWhoNone" data-id="${l.id}">${gift ? 'Not decided' : 'Anyone'}</button>
-      ${people.map((m) => `<button class="chip ao-p ${who.includes(m.id) ? 'on' : ''}" data-a="qaWho" data-id="${l.id}" data-m="${m.id}">${avatar(m.id, 20)}${esc(m.id === S.me ? 'Me' : m.name)}</button>`).join('')}</div></div>` : '';
+      <button class="chip ${who.length || (gift && ui('qbuyer-' + l.id, '')) ? '' : 'on'}" data-a="qaWhoNone" data-id="${l.id}">${gift ? 'Not decided' : 'Anyone'}</button>
+      ${people.map((m) => `<button class="chip ao-p ${who.includes(m.id) ? 'on' : ''}" data-a="qaWho" data-id="${l.id}" data-m="${m.id}">${avatar(m.id, 20)}${esc(m.id === S.me ? 'Me' : m.name)}</button>`).join('')}
+      ${gift ? `${[...new Set([...buyerNames(), ...(ui('qbuyer-' + l.id, '') ? [ui('qbuyer-' + l.id, '')] : [])])].map((n) => `<button class="chip ${ui('qbuyer-' + l.id, '') === n ? 'on' : ''}" data-a="qaBuyerName" data-id="${l.id}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<button class="chip" data-a="buyerOther" data-l="${l.id}">+ Other</button>` : ''}</div></div>` : '';
   const dueRow = `<div class="ao-row"><span class="ao-k">${gift ? 'By' : 'Due'}</span><div class="ao-chips">
       <button class="chip ${on ? '' : 'on'}" data-a="setWorkDue" data-id="${l.id}" data-v="">No date</button>
       ${DUE_SHORTCUTS().map(([k, label, d]) => `<button class="chip ${on === k ? 'on' : ''}" data-a="setWorkDue" data-id="${l.id}" data-v="${k}">${label}${k === 'week' ? ` <i>· ${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</i>` : ''}</button>`).join('')}
@@ -2418,6 +2432,10 @@ function sheetHtml(s) {
     case 'share': return shareSheet(s);
     case 'listMenu': return listMenuSheet(s);
     case 'bin': return binSheet(s);
+    case 'buyerName': { const names = buyerNames(); return head('Who’s buying it?', undefined, '<button class="txt r" data-a="buyerSave">Save</button>') + `
+      <div class="group"><input id="bn-name" class="big-input" placeholder="e.g. Grandma, Auntie Sue" maxlength="40" data-enter="buyerSave" autocomplete="off"></div>
+      ${names.length ? `<div class="section-label">Used before</div><div class="buyer-names">${names.map((n) => `<button class="chip" data-a="buyerPick" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      <p class="hint">For someone who isn’t in the app. They’re remembered so they appear next time. Never shown to the person the gift is for.</p>`; }
     case 'export': return exportSheet(s);
     case 'item': return itemSheet(s);
     case 'meal': return mealSheet(s);
@@ -2588,7 +2606,8 @@ function itemSheet(s) {
     html += `<div class="section-label">Private${forM ? ` — hidden from ${esc(forM.name)}` : ''}</div>
       <div class="group">
         <div class="field"><label>Status</label><div class="seg" style="flex:1">${Object.entries(GIFT_STATUS).map(([k, v]) => `<button class="${(g.status || 'idea') === k ? 'on' : ''}" data-a="giftStatus" data-id="${it.id}" data-v="${k}">${v}</button>`).join('')}</div></div>
-        <div class="field col"><label>Who’s buying it</label><div class="who">${people.filter((m) => m.id !== it.data?.for).map((m) => `<button class="${g.buyer === m.id ? 'on' : ''}" data-a="giftBuyer" data-id="${it.id}" data-m="${m.id}">${avatar(m.id, 40)}${esc(m.name)}</button>`).join('')}</div></div>
+        <div class="field col"><label>Who’s buying it</label><div class="who">${people.filter((m) => m.id !== it.data?.for).map((m) => `<button class="${g.buyer === m.id ? 'on' : ''}" data-a="giftBuyer" data-id="${it.id}" data-m="${m.id}">${avatar(m.id, 40)}${esc(m.name)}</button>`).join('')}</div>
+          <div class="buyer-names">${[...new Set([...buyerNames(), ...(g.buyer_name ? [g.buyer_name] : [])])].map((n) => `<button class="chip ${g.buyer_name === n ? 'on' : ''}" data-a="giftBuyerName" data-id="${it.id}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}<button class="chip" data-a="buyerOther" data-id="${it.id}">+ Other</button></div></div>
         <textarea class="textarea" style="min-height:64px;border-top:.5px solid var(--sep)" placeholder="Private note — where it’s from, where it’s hidden…" data-change="giftNote" data-id="${it.id}">${esc(g.note || '')}</textarea>
       </div>
       ${forM ? `<p class="hint">${esc(forM.name)} can${(it.hidden_from || []).includes(forM.id) ? '’t see this gift at all' : ' see this idea, but never its status, buyer or private note'}.</p>` : ''}`;
@@ -3150,7 +3169,7 @@ const A = {
   setWorkView: (el) => { setPref('workView', el.dataset.v); render(); },
   setMineView: (el) => { setPref('mineView', el.dataset.v); render(); },
   setWorkDue: (el) => { const k = 'wdue-' + el.dataset.id; S.ui[k] = el.dataset.v && ui(k, '') === el.dataset.v ? '' : el.dataset.v; qaRedraw(el.dataset.id); },
-  qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : l.type === 'christmas' ? [m] : [...w, m]; qaRedraw(l.id); },
+  qaWho: (el) => { const l = getList(el.dataset.id), m = el.dataset.m, w = qaWho(l); S.ui['qbuyer-' + l.id] = ''; S.ui['qwho-' + l.id] = w.includes(m) ? w.filter((x) => x !== m) : l.type === 'christmas' ? [m] : [...w, m]; qaRedraw(l.id); },
   setMineScope: (el) => { setPref('mineScope', el.dataset.v); render(); },
   setEach: async (el) => { const it = getItem(el.dataset.id); await upd('items', { id: it.id }, { data: { ...(it.data || {}), each: el.dataset.v === '1' } }); renderSheets(true); },
   tickFor: async (el) => { const it = getItem(el.dataset.id); await tickPart(it, getList(it.list_id), el.dataset.m); renderSheets(true); },
@@ -3164,7 +3183,8 @@ const A = {
   },
   qaPri: (el) => { S.ui['qpri-' + el.dataset.id] = +el.dataset.v; qaRedraw(el.dataset.id); },
   qaStatus: (el) => { S.ui['qst-' + el.dataset.id] = el.dataset.v; qaRedraw(el.dataset.id); },
-  qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
+  qaWhoNone: (el) => { S.ui['qwho-' + el.dataset.id] = []; S.ui['qbuyer-' + el.dataset.id] = ''; qaRedraw(el.dataset.id); },
+  qaBuyerName: (el) => { const k = 'qbuyer-' + el.dataset.id; S.ui[k] = ui(k, '') === el.dataset.n ? '' : el.dataset.n; S.ui['qwho-' + el.dataset.id] = []; qaRedraw(el.dataset.id); },
   setUi: (el) => { const v = el.dataset.v; S.ui[el.dataset.k] = v === '1' ? true : v === '0' ? false : v; render(); const q = document.querySelector('.quick input'); if (q && el.dataset.k.match(/^(for|bag)-/)) q.focus(); },
   closeSheet: () => closeSheet(),
   restorePast: async (el) => {
@@ -3325,6 +3345,21 @@ const A = {
     openSheet({ kind: 'countdown', itemId: it.id, focus: null, draft: { title: it.text, date: it.due, time: '17:00', colour: null, list_id: it.list_id, members: [], kind: 'general', style: 'flip' } });
   },
   setPriority: (el) => { upd('items', { id: el.dataset.id }, { priority: +el.dataset.v }); renderSheets(true); },
+  giftBuyerName: (el) => { const it = getItem(el.dataset.id), g = giftOf(it.id) || {}; setGift(it, g.buyer_name === el.dataset.n ? { buyer: null, buyer_name: null } : { buyer_name: el.dataset.n }); renderSheets(true); },
+  buyerOther: (el) => openSheet({ kind: 'buyerName', itemId: el.dataset.id || null, listId: el.dataset.l || getItem(el.dataset.id)?.list_id, focus: 'bn-name' }),
+  buyerSave: async () => {
+    const s = topSheet(), name = ($('#bn-name')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name) return;
+    const l = getList(s.listId);
+    S.sheets.pop(); renderSheets(true);
+    if (s.itemId) {
+      try { await setGift(getItem(s.itemId), { buyer_name: name }); }
+      catch { return toast('One setup step first: run supabase/gift-buyers.sql'); }
+    } else S.ui['qbuyer-' + s.listId] = name;
+    if (l) await rememberBuyer(l, name);
+    render(); renderSheets(true);
+  },
+  buyerPick: (el) => { const s = topSheet(); const i = $('#bn-name'); if (i) i.value = el.dataset.n; A.buyerSave(); },
   giftBuyer: (el) => { const it = getItem(el.dataset.id), g = giftOf(it.id) || {}; setGift(it, { buyer: g.buyer === el.dataset.m ? null : el.dataset.m }); renderSheets(true); },
   workStatus: (el) => { const v = el.dataset.v; upd('items', { id: el.dataset.id }, { status: v, done: v === 'done', done_by: v === 'done' ? S.me : null, done_at: v === 'done' ? new Date().toISOString() : null }); renderSheets(true); },
   giftStatus: (el) => { setGift(getItem(el.dataset.id), { status: el.dataset.v }); renderSheets(true); },
@@ -3734,11 +3769,12 @@ const ENTER = {
     if (l.type === 'christmas') {
       const f = ui('for-' + l.id, null);
       const hide = f && member(f) && f !== S.me && listMembers(l).some((m) => m.id === f) ? [f] : [];
-      const buyer = qaWho(l)[0] || null, due = null;
-      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = '';
+      const buyer = qaWho(l)[0] || null, due = null, bname = ui('qbuyer-' + l.id, '');
+      delete S.ui['qwho-' + l.id]; S.ui['wdue-' + l.id] = ''; S.ui['qbuyer-' + l.id] = '';
       const row = newItem(l, raw, { data: { for: f }, hidden_from: hide, due });
       await ins('items', row);
       if (buyer && buyer !== f && !missing('gift_status')) await setGift(row, { buyer });
+      else if (bname && !missing('gift_status')) { try { await setGift(row, { buyer_name: bname }); } catch { toast('One setup step first: run supabase/gift-buyers.sql'); } }
       return qaRedraw(l.id);
     }
     if (l.type === 'packing') {
@@ -3825,8 +3861,11 @@ async function setGift(it, patch) {
   if (!it || isMyWish(it)) return;
   const cur = giftOf(it.id) || { item_id: it.id, status: 'idea', buyer: null, note: null };
   const row = { ...cur, ...patch, item_id: it.id, updated_by: S.me, updated_at: new Date().toISOString() };
-  if (patch.status && patch.status !== 'idea' && !row.buyer) row.buyer = S.me;
-  if (row.status === 'idea' && !row.buyer && !row.note) {
+  if (patch.buyer) row.buyer_name = null;
+  if (patch.buyer_name) row.buyer = null;
+  if (!row.buyer_name) delete row.buyer_name; // works before the buyer_name column exists
+  if (patch.status && patch.status !== 'idea' && !row.buyer && !row.buyer_name) row.buyer = S.me;
+  if (row.status === 'idea' && !row.buyer && !row.buyer_name && !row.note) {
     if (giftOf(it.id)) return del('gift_status', { item_id: it.id });
     return;
   }
@@ -5881,6 +5920,7 @@ Object.assign(INPUT, {
 });
 Object.assign(ENTER, {
   watchSearch: () => A.watchSearch(),
+  buyerSave: () => A.buyerSave(),
   watchSvcType: () => A.watchSvcType(),
   fixFind: () => A.fixFind(),
 });
