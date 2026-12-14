@@ -198,3 +198,8 @@ Setup: run `supabase/sleep-nudges.sql`, and redeploy `send-push` with the latest
 
 ## Deleting, undo and Recently deleted
 Swipe an item to the left to delete it (or use Delete at the bottom of the item). A toast offers **Undo**, and deleted items wait in **Recently deleted** (at the bottom of the list, only shown when there's something in it) for 30 days. Gifts stay hidden from the person they're for. Setup: run `supabase/deleted-items.sql`.
+
+## Family dates
+A shared list of dates coming up (school, birthdays, holidays, appointments…). Everyone ticked under "Whose diary does it go in?" gets a notification to put it in their own diary, and a tick shows who has.
+Each person picks how they keep their diary ("My diary"): Outlook or iPhone Calendar (the Add button downloads a calendar file on a laptop, or opens it in Calendar on an iPhone), Google Calendar, a paper diary (tick when written in), a subscribed calendar that updates itself, or just the app. Changing a date's day or time tells everyone so they can update their diary. There's a month calendar, the rest of this month and next month, and a "Dates coming up" card for the Today page.
+Setup: Supabase → SQL editor → run `supabase/dates.sql`. Then Edge Functions → new function named `dates` with `supabase/functions/dates/index.ts`, and turn **Verify JWT off** (calendar apps fetch it without signing in; each person's link has a long private key). Then in the app: New list → Family dates.

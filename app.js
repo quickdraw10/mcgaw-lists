@@ -76,9 +76,10 @@ const TYPES = {
   meals:     { name: 'Meal planner',    icon: 'meal',  colour: '#FF375F', title: 'Meal planner',  desc: 'This week’s meals and who’s home for them.', sub: false },
   notice:    { name: 'Notice board',    icon: 'pin',   colour: '#F5B800', title: 'Notice board',  desc: 'Family notes, pinned with “seen by”.', sub: false },
   watch:     { name: 'Watchlist',       icon: 'tv',    colour: '#1098AD', title: 'Watchlist',     desc: 'Films, series and sport — UK age rating, channel and who’s watching.', sub: false },
+  diary:     { name: 'Family dates',    icon: 'cal',   colour: '#E8590C', title: 'Family dates',  desc: 'Dates coming up — everyone gets a nudge to put them in their own diary, with one tap into Outlook or iPhone Calendar.', sub: false },
   sleep:     { name: 'Sleep log',       icon: 'moon',  colour: '#4C6EF5', title: 'My sleep',      desc: 'Start and stop when you sleep and wake — a log and a graph. Just for you.', sub: false },
 };
-const TYPE_ORDER = ['notice', 'meals', 'shopping', 'todo', 'work', 'christmas', 'packing', 'watch', 'sleep'];
+const TYPE_ORDER = ['notice', 'diary', 'meals', 'shopping', 'todo', 'work', 'christmas', 'packing', 'watch', 'sleep'];
 const BRIGHT = ['#0A84FF', '#5E5CE6', '#BF5AF2', '#FF375F', '#E0352B', '#FF9500', '#F5B800', '#30B05A', '#00A5A8', '#8E8E93'];
 const PASTEL = ['#A9CBEF', '#C5B6E8', '#E7B8E6', '#F5BCC9', '#F7C1A8', '#FBD9A6', '#F6E7A1', '#BFE3C4', '#A8DDD6', '#D6CFC7'];
 const COLOURS = [...BRIGHT, ...PASTEL];
@@ -365,6 +366,16 @@ class SupaStore {
     }
     return data;
   }
+  async calToken(me) {
+    // A private key for this person's calendar links (the "dates" function swaps it for their dates)
+    const { data, error } = await this.sb.from('cal_tokens').select('token').eq('member', me).maybeSingle();
+    if (error) throw error;
+    if (data) return data.token;
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const r = await this.sb.from('cal_tokens').insert({ member: me, token });
+    if (r.error) throw r.error;
+    return token;
+  }
   async savePush(sub, me) {
     const j = sub.toJSON();
     await this.upsert('push_subscriptions', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, member: me }, 'endpoint');
@@ -426,7 +437,7 @@ class DemoStore {
     }
     if (t === 'items' && list) {
       for (const m of row.assignees || []) {
-        if (op === 'insert' || !(old.assignees || []).includes(m)) { if (list.type === 'sleep') continue; this.notify(m, 'assigned', row.list_id, list.type === 'watch' ? `${name} wants to watch “${row.text.slice(0, 60)}” with you` : `${name} assigned you “${row.text.slice(0, 60)}” in ${list.title}`, row.id); }
+        if (op === 'insert' || !(old.assignees || []).includes(m)) { if (list.type === 'sleep') continue; this.notify(m, 'assigned', row.list_id, list.type === 'watch' ? `${name} wants to watch “${row.text.slice(0, 60)}” with you` : list.type === 'diary' ? `📅 ${name} added a date: “${row.text.slice(0, 60)}” ${fmtDay(parseYmd(row.due))}${row.data?.time ? ', ' + row.data.time : ''} — pop it in your diary` : `${name} assigned you “${row.text.slice(0, 60)}” in ${list.title}`, row.id); }
       }
     }
   }
@@ -463,6 +474,7 @@ class DemoStore {
   async insertIgnore(t, rows, key) { if (!this.db[t]) this.db[t] = []; const have = new Set(this.db[t].map((r) => r[key])); this.db[t].push(...rows.filter((r) => !have.has(r[key]))); this.persist(); }
   async todo() { throw new Error('Microsoft To Do sync works once the app is connected to Supabase'); }
   async outlook() { throw new Error('Outlook works once the app is connected to Supabase'); }
+  async calToken() { return null; }
   async scan(data, mime, listType) {
     // Demo: a pretend result
     await new Promise((r) => setTimeout(r, 900));
@@ -509,6 +521,7 @@ function seedDemo() {
     L('l-pack', 'packing', 'February half-term', 'louise'),
     L('l-watch', 'watch', 'Watchlist', 'mike', { settings: { have: ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sports', 'Netflix', 'Amazon Prime Video', 'In cinemas'] } }),
     L('l-sleep', 'sleep', 'My sleep', 'mike'),
+    L('l-dates', 'diary', 'Family dates', 'louise', { settings: { how: { louise: 'paper' } } }),
   ];
   const access = [];
   const share = (list, ids, role = 'member') => ids.forEach((m) => access.push({ list_id: list, member: m, role, added_by: 'mike', added_at: new Date().toISOString() }));
@@ -518,6 +531,16 @@ function seedDemo() {
   share('l-xmas', ['louise'], 'admin'); share('l-xmas', ['oscar']);
   share('l-pack', ['mike', 'esme', 'oscar']);
   share('l-watch', ['louise', 'esme', 'oscar']);
+  share('l-dates', ['mike', 'esme', 'oscar'], 'admin');
+  const fam = ['mike', 'louise', 'esme', 'oscar'];
+  const D = (text, extra) => I('l-dates', text, { created_by: 'louise', ...extra });
+  const dateItems = [
+    D('School Christmas concert', { due: d(3), assignees: fam, data: { cat: 'school', time: '18:30', endTime: '20:00', where: 'School hall', added: { louise: true } } }),
+    D('Dentist — Oscar', { due: d(9), assignees: ['louise', 'oscar'], data: { cat: 'appt', time: '09:10', added: { louise: true } } }),
+    D('New Year at Nana’s', { due: d(17), assignees: fam, data: { cat: 'social', endDate: d(19) } }),
+    D('Esme’s birthday', { due: '2012-' + d(26).slice(5), assignees: fam, data: { cat: 'birthday', yearly: true, added: { louise: true, mike: true } } }),
+    D('Parents’ evening', { due: d(33), assignees: ['mike', 'louise'], data: { cat: 'school', time: '17:30', where: 'Lady Bay Primary' } }),
+  ];
   const W = (text, extra) => I('l-watch', text, extra);
   const watchItems = [
     W('Abu Dhabi Grand Prix — Race', { due: d(1), assignees: ['mike', 'oscar'], data: { kind: 'sport', time: '13:00', where: [{ name: 'Sky Sports F1', how: 'tv' }, { name: 'Sky Sports Main Event', how: 'tv' }], highlights: ['Channel 4'], comp: 'Formula 1', emoji: '🏎️' } }),
@@ -571,7 +594,7 @@ function seedDemo() {
     I('l-pack', 'Sun cream', { data: { bag: 'shared' }, done: true }),
     I('l-notice', 'Bin day is Tuesday', { notes: 'Green bin this week, black next week. Last one out on Monday night puts them out please!', data: { colour: '#30B05A', pinned: true, seen: ['mike', 'louise'] }, created_by: 'louise' }),
     I('l-notice', 'Swimming moved to Thursday', { notes: 'Esme’s lessons are 5:30pm on Thursdays from next week.', data: { colour: '#0A84FF', seen: ['louise'] }, created_by: 'louise' }),
-    ...watchItems, ...sleepItems,
+    ...watchItems, ...sleepItems, ...dateItems,
     I('l-notice', 'Wi-Fi password', { notes: 'Guest network is McGaw-Guest — ask Dad for the password.', data: { colour: '#8E8E93', seen: [] }, created_by: 'mike' }),
   ];
   const meal_slots = [], meal_presence = [];
@@ -1177,7 +1200,7 @@ function todayView() {
   const tvCard = onToday.length ? `<section class="dash-card"><div class="dash-k" style="--c:${TYPES.watch.colour}">On today</div>${onToday.map((i) => { const l = getList(i.list_id); const ch = (i.data?.where || []).filter((w) => !['rent', 'buy'].includes(w.how)); const cr = teamCrest(i); return `<button class="dash-task" data-a="openWatch" data-id="${i.id}">${cr ? `<img class="fx-crest" src="${cr}" alt="">` : ''}<span class="dash-time">${i.data?.time || ''}</span><span class="dash-tt">${esc(i.text)}</span><span class="w-svcs mini">${ch.slice(0, 2).map((w) => svcBadge(l, w)).join('') || '<span class="pill">TBC</span>'}</span></button>`; }).join('')}</section>` : '';
   const slp = S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
   const sleepCard = slp ? `<section class="dash-card"><div class="dash-k tap" style="--c:${TYPES.sleep.colour}" data-a="go" data-h="#/list/${slp.id}">Sleep ›</div>${sleepHero(slp, true)}</section>` : '';
-  const cards = { weather: wxCard(), school: schoolRunCard(), sleep: sleepCard, bus, tv: tvCard, dinner, tasks, countdowns: cdCard, notices: noteCard, shopping: shopCard };
+  const cards = { weather: wxCard(), school: schoolRunCard(), sleep: sleepCard, bus, tv: tvCard, dinner, tasks, dates: datesCard(), countdowns: cdCard, notices: noteCard, shopping: shopCard };
   const lay = todayLayout();
   const out = lay.order.filter((id) => !lay.hidden.includes(id) && cards[id]).map((id) => `<div class="dash-item">${cards[id]}</div>`).join('');
   return `<div class="nav"><span class="eyebrow">${fmtDay(now)}</span></div>
@@ -1194,6 +1217,7 @@ const TODAY_BLOCKS = [
   { id: 'tv', name: 'On today', desc: 'Sport and shows from the watchlist (only when something’s on)', ic: 'tv', c: '#1098AD' },
   { id: 'dinner', name: 'Dinner tonight', desc: 'Meal, cook and who’s home', ic: TYPES.meals.icon, c: '#FF375F' },
   { id: 'tasks', name: 'Due for you', desc: 'Your tasks due today or overdue', ic: 'check', c: '#0A84FF' },
+  { id: 'dates', name: 'Dates coming up', desc: 'Family dates in the next few weeks, and any still to go in your diary', ic: 'cal', c: '#E8590C', show: () => S.data.lists.some((x) => x.type === 'diary') },
   { id: 'countdowns', name: 'Coming up', desc: 'The next three countdowns', ic: 'cal', c: '#5E5CE6' },
   { id: 'notices', name: 'Notice board', desc: 'Latest notes', ic: 'pin', c: '#F5B800' },
   { id: 'shopping', name: 'Shopping', desc: 'What’s still to get', ic: 'bag', c: '#30B05A' },
@@ -1266,7 +1290,7 @@ function homeEditSheet() {
 function myAllTasks() {
   return S.data.items.filter((i) => {
     const l = getList(i.list_id);
-    return l && !i.done && (i.assignees || []).includes(S.me) && !i.data?.doneBy?.[S.me] && !['notice', 'meals', 'watch', 'sleep', 'packing'].includes(l.type);
+    return l && !i.done && (i.assignees || []).includes(S.me) && !i.data?.doneBy?.[S.me] && !['notice', 'meals', 'watch', 'sleep', 'packing', 'diary'].includes(l.type);
   });
 }
 // Work, home or both — set on My tasks, saved on this device, and used for every count in the app
@@ -1396,7 +1420,7 @@ function listView(id) {
       </div></div>
     <div class="eyebrow" style="color:${isLight(listColour(l)) ? `color-mix(in srgb, ${listColour(l)} 55%, var(--label))` : listColour(l)}">${TYPES[l.type].name}${isOwner(l) ? '' : ' · ' + esc(memberName(l.owner)) + '’s list'}</div>
     <h1 class="large">${esc(l.title)}</h1>${['packing', 'sleep'].includes(l.type) ? '' : listCountdowns(l)}`;
-  const body = { shopping: shoppingView, todo: todoView, work: workView, christmas: christmasView, packing: packingView, meals: mealsView, notice: noticeView, watch: watchView, sleep: sleepView }[l.type](l);
+  const body = { shopping: shoppingView, todo: todoView, work: workView, christmas: christmasView, packing: packingView, meals: mealsView, notice: noticeView, watch: watchView, sleep: sleepView, diary: diaryView }[l.type](l);
   return `<div style="--c:${listColour(l)}">${head}${body}${l.type === 'sleep' ? '' : binLink(l)}</div>`;
 }
 
@@ -1989,6 +2013,277 @@ function watchToday() {
     .sort((a, b) => (a.data?.time || '99').localeCompare(b.data?.time || '99'));
 }
 
+/* ---------- Family dates: one shared place for dates, and a nudge to put them in your own diary ---------- */
+const DCAT = {
+  birthday: { e: '🎂', n: 'Birthday', c: '#E64980' },
+  school:   { e: '🏫', n: 'School', c: '#1C7ED6' },
+  holiday:  { e: '✈️', n: 'Holiday', c: '#0CA678' },
+  appt:     { e: '🩺', n: 'Appointment', c: '#7950F2' },
+  social:   { e: '🎉', n: 'Social', c: '#F76707' },
+  sport:    { e: '⚽', n: 'Sport & clubs', c: '#2F9E44' },
+  work:     { e: '💼', n: 'Work', c: '#495057' },
+  other:    { e: '📌', n: 'Other', c: '#E8590C' },
+};
+const DIARY_HOW = {
+  calendar: { e: '📅', n: 'Outlook or iPhone Calendar', d: 'One tap adds a date — on the laptop it opens in Outlook, on the iPhone in Calendar.', act: 'Add' },
+  google:   { e: '🗓️', n: 'Google Calendar', d: 'One tap opens the date in Google Calendar, ready to save.', act: 'Add' },
+  paper:    { e: '📒', n: 'A paper diary', d: 'You’ll see what’s new — tick it once it’s written in.', act: 'Written in' },
+  feed:     { e: '🔄', n: 'A calendar that updates itself', d: 'Subscribe once and every date for you appears (and moves) on its own.', act: '' },
+  app:      { e: '👀', n: 'Just this app', d: 'No diary — tick dates to say you’ve seen them.', act: 'Got it' },
+};
+const diaryHow = (l, m = S.me) => l?.settings?.how?.[m] || null;
+const dateAdded = (it, l, m) => diaryHow(l, m) === 'feed' || !!it.data?.added?.[m];
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const dateEnd = (it) => it.data?.endDate && it.data.endDate > it.due ? it.data.endDate : it.due;
+// The days a date happens on between from and to (yearly ones repeat; trips can span days)
+function dateOcc(it, from, to) {
+  if (!it.due) return [];
+  if (!it.data?.yearly) return it.due <= to && dateEnd(it) >= from ? [it.due] : [];
+  const out = [], md = it.due.slice(4);
+  for (let y = +from.slice(0, 4) - 1; y <= +to.slice(0, 4); y++) {
+    if (y < +it.due.slice(0, 4)) continue;
+    const s = y + md;
+    if (s >= from && s <= to) out.push(s);
+  }
+  return out;
+}
+const dateTimeText = (it) => {
+  const d = it.data || {};
+  let t = d.time ? d.time + (d.endTime ? '–' + d.endTime : '') : 'All day';
+  if (dateEnd(it) !== it.due) t += ` · until ${fmtDay(parseYmd(dateEnd(it)))}`;
+  if (d.yearly) t += ' · every year';
+  return t;
+};
+// Everything in the diary lists I can see, with the day each one falls on
+function dateEntries(from, to, l = null) {
+  const lists = l ? [l] : S.data.lists.filter((x) => x.type === 'diary');
+  const ids = new Set(lists.map((x) => x.id));
+  return S.data.items.filter((i) => ids.has(i.list_id) && !i.parent_id && i.due)
+    .flatMap((it) => dateOcc(it, from, to).map((day) => ({ it, day })))
+    .sort((a, b) => (a.day + (a.it.data?.time || '')).localeCompare(b.day + (b.it.data?.time || '')));
+}
+const datesToAdd = (l, m = S.me) => itemsOf(l.id).filter((i) => i.due && !i.parent_id && (i.assignees || []).includes(m) && !dateAdded(i, l, m)
+  && (i.data?.yearly || dateEnd(i) >= today()));
+
+/* .ics calendar files (Outlook, Apple Calendar, Google all read these) */
+const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsFold = (line) => { const cp = Array.from(line), out = []; for (let i = 0; i < cp.length; i += 70) out.push((i ? ' ' : '') + cp.slice(i, i + 70).join('')); return out.join('\r\n'); };
+const icsDay = (s) => s.replace(/-/g, '');
+const icsPlus = (day, time, mins) => { const [y, m, d] = day.split('-').map(Number), [h, mi] = time.split(':').map(Number); const x = new Date(Date.UTC(y, m - 1, d, h, mi + mins)); return x.toISOString().slice(0, 16).replace(/[-:]/g, '') + '00'; };
+const ICS_TZ = ['BEGIN:VTIMEZONE', 'TZID:Europe/London', 'BEGIN:DAYLIGHT', 'TZOFFSETFROM:+0000', 'TZOFFSETTO:+0100', 'TZNAME:BST', 'DTSTART:19700329T010000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', 'END:DAYLIGHT', 'BEGIN:STANDARD', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0000', 'TZNAME:GMT', 'DTSTART:19701025T020000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', 'END:STANDARD', 'END:VTIMEZONE'];
+function icsEvent(it, stamp) {
+  const d = it.data || {}, end = dateEnd(it);
+  const L = ['BEGIN:VEVENT', `UID:${it.id}@mcgaw-lists`, `DTSTAMP:${stamp}`, `SEQUENCE:${d.seq || 0}`, `SUMMARY:${icsEsc(it.text)}`];
+  if (d.time) {
+    L.push(`DTSTART;TZID=Europe/London:${icsPlus(it.due, d.time, 0)}`);
+    let e = d.endTime ? icsPlus(end, d.endTime, 0) : icsPlus(it.due, d.time, 60);
+    if (e <= icsPlus(it.due, d.time, 0)) e = icsPlus(it.due, d.time, 60);
+    L.push(`DTEND;TZID=Europe/London:${e}`);
+  } else {
+    L.push(`DTSTART;VALUE=DATE:${icsDay(it.due)}`, `DTEND;VALUE=DATE:${icsDay(ymd(addDays(parseYmd(end), 1)))}`, 'TRANSP:TRANSPARENT');
+  }
+  if (d.yearly) L.push('RRULE:FREQ=YEARLY');
+  if (d.where) L.push(`LOCATION:${icsEsc(d.where)}`);
+  const cat = DCAT[d.cat];
+  if (cat) L.push(`CATEGORIES:${icsEsc(cat.n)}`);
+  L.push(`DESCRIPTION:${icsEsc([it.notes, `Added by ${memberName(it.created_by)} in McGaw Lists`].filter(Boolean).join('\n\n'))}`, 'END:VEVENT');
+  return L;
+}
+function icsFor(items, name = 'McGaw family dates') {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//McGaw Lists//Family dates//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${icsEsc(name)}`, 'X-WR-TIMEZONE:Europe/London', ...ICS_TZ, ...items.flatMap((i) => icsEvent(i, stamp)), 'END:VCALENDAR'];
+  return L.map(icsFold).join('\r\n') + '\r\n';
+}
+const calFeedUrl = (ids) => S.calToken && CFG.supabaseUrl ? `${CFG.supabaseUrl}/functions/v1/dates?k=${S.calToken}${ids ? '&ids=' + ids.join(',') : ''}` : null;
+function openIcs(items) {
+  // iPhone: open a web link to the date, which Safari hands straight to Calendar. Laptop: download the file for Outlook.
+  const url = isIOS() && calFeedUrl(items.map((i) => i.id));
+  if (url) { window.open(url, '_blank'); return; }
+  const blob = new Blob([icsFor(items)], { type: 'text/calendar;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (items.length === 1 ? items[0].text.replace(/[^\w\s'-]/g, '').trim().slice(0, 40) || 'Date' : 'McGaw dates') + '.ics';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+}
+function googleUrl(it) {
+  const d = it.data || {};
+  const dates = d.time ? `${icsPlus(it.due, d.time, 0)}/${d.endTime ? icsPlus(dateEnd(it), d.endTime, 0) : icsPlus(it.due, d.time, 60)}` : `${icsDay(it.due)}/${icsDay(ymd(addDays(parseYmd(dateEnd(it)), 1)))}`;
+  const p = new URLSearchParams({ action: 'TEMPLATE', text: it.text, dates, ctz: 'Europe/London', details: it.notes || '', location: d.where || '' });
+  if (d.yearly) p.set('recur', 'RRULE:FREQ=YEARLY');
+  return 'https://calendar.google.com/calendar/render?' + p.toString();
+}
+async function ensureCalToken() {
+  if (S.calToken || S.calTokenBusy || !store.calToken) return;
+  S.calTokenBusy = true;
+  try { S.calToken = await store.calToken(S.me); } catch (e) { console.warn('cal token', e.message); }
+  S.calTokenBusy = false;
+}
+async function markAdded(items, on) {
+  for (const it of items) await upd('items', { id: it.id }, { data: { ...(it.data || {}), added: { ...(it.data?.added || {}), [S.me]: on } } });
+}
+// Put dates into my diary, whichever kind I keep
+async function dateDo(l, items) {
+  const how = diaryHow(l);
+  if (!how) { openSheet({ kind: 'diaryHow', listId: l.id, then: items.map((i) => i.id) }); return; }
+  if (how === 'calendar') openIcs(items);
+  else if (how === 'google') { if (items.length === 1) window.open(googleUrl(items[0]), '_blank'); else openIcs(items); }
+  await markAdded(items, true);
+  const n = items.length;
+  toast(how === 'paper' ? `Ticked ${n === 1 ? 'as written in' : n + ' as written in'}` : how === 'app' ? 'Ticked' : how === 'google' && n > 1 ? 'Downloaded — in Google Calendar use Settings → Import' : `${n === 1 ? 'Opening it' : 'Opening ' + n + ' dates'} in your calendar`,
+    { label: 'Undo', fn: () => markAdded(items.map((i) => getItem(i.id) || i), false) });
+}
+
+function dateRow(it, l, day) {
+  const d = it.data || {}, c = DCAT[d.cat] || DCAT.other, dt = parseYmd(day);
+  const mine = (it.assignees || []).includes(S.me), how = diaryHow(l);
+  const live = d.yearly || dateEnd(it) >= today();
+  let act = '';
+  if (mine && live && how !== 'feed') act = dateAdded(it, l, S.me)
+    ? `<button class="d-act on" data-a="dateUnmark" data-id="${it.id}" aria-label="In my diary — tap to undo">✓</button>`
+    : `<button class="d-act" data-a="dateAdd" data-id="${it.id}">${how && DIARY_HOW[how] ? DIARY_HOW[how].act : 'Add'}</button>`;
+  const who = (it.assignees || []).map((m) => `<span class="d-who ${dateAdded(it, l, m) ? 'ok' : ''}">${avatar(m, 22)}</span>`).join('');
+  return `<div class="row item drow" data-iid="${it.id}">
+    <div class="d-date" style="--c:${c.c}"><b>${dt.getDate()}</b><span>${DAYS[dt.getDay()]}</span></div>
+    <div class="row-main" data-a="openDate" data-id="${it.id}"><div class="row-title">${c.e} ${esc(it.text)}</div>
+      <div class="row-meta"><span>${dateTimeText(it)}</span>${d.where ? `<span>· ${esc(d.where)}</span>` : ''}</div>
+      ${who ? `<div class="d-whos">${who}</div>` : ''}</div>${act}</div>`;
+}
+const monthName = (ym) => ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+ym.slice(5, 7) - 1];
+const ymAdd = (ym, n) => { const x = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return ymd(x).slice(0, 7); };
+const ymLast = (ym) => ymd(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0));
+function dateGrid(l, ym, entries) {
+  const t = today(), sel = ui('dsel-' + l.id, null);
+  const first = parseYmd(ym + '-01'), last = parseYmd(ymLast(ym));
+  const byDay = {};
+  for (const { it, day } of entries) {
+    const span = it.data?.yearly ? 0 : Math.min(40, Math.round((parseYmd(dateEnd(it)) - parseYmd(it.due)) / 864e5));
+    for (let k = 0; k <= span; k++) { const s = ymd(addDays(parseYmd(day), k)); (byDay[s] = byDay[s] || []).push(DCAT[it.data?.cat]?.c || DCAT.other.c); }
+  }
+  let cells = '';
+  for (let d = startOfWeek(first); d <= last || d.getDay() !== 1; d = addDays(d, 1)) {
+    const s = ymd(d), dots = byDay[s] || [];
+    cells += `<button class="dcal-d ${s.slice(0, 7) !== ym ? 'out' : ''} ${s === t ? 'today' : ''} ${s === sel ? 'sel' : ''}" data-a="dateDay" data-id="${l.id}" data-v="${s}"><span>${d.getDate()}</span><i>${dots.slice(0, 3).map((c) => `<b style="--c:${c}"></b>`).join('')}</i></button>`;
+  }
+  return `<div class="group dcal"><div class="dcal-h"><button class="icon-btn" data-a="dateMonth" data-id="${l.id}" data-v="-1" aria-label="Previous month">${icon('chevL', 20, 2.4)}</button>
+    <b>${monthName(ym)} ${ym.slice(0, 4)}</b><button class="icon-btn" data-a="dateMonth" data-id="${l.id}" data-v="1" aria-label="Next month" style="transform:scaleX(-1)">${icon('chevL', 20, 2.4)}</button></div>
+    <div class="dcal-w">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x) => `<span>${x}</span>`).join('')}</div><div class="dcal-g">${cells}</div></div>`;
+}
+function diaryView(l) {
+  setTimeout(() => { shareWithFamily(l); ensureCalToken(); }, 0);
+  const t = today(), thisM = t.slice(0, 7);
+  const pf = ui('dp-' + l.id, 'all'), pend = ui('dpend-' + l.id, false);
+  const ym = ui('dmon-' + l.id, thisM), sel = ui('dsel-' + l.id, null);
+  const keep = (e) => pf === 'all' || (e.it.assignees || []).includes(pf) || e.it.created_by === pf;
+  const todo = datesToAdd(l);
+  const how = diaryHow(l);
+  let html = `<div class="w-actions">
+      <button class="btn tinted" data-a="newDate" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add a date</button>
+      <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button></div>`;
+  if (!how) html += `<button class="d-banner" data-a="diaryHowOpen" data-id="${l.id}" style="--c:${listColour(l)}"><b>How do you keep your diary?</b><span>Outlook, iPhone, Google or paper — so the right button shows on each date.</span></button>`;
+  else if (todo.length && how !== 'feed') html += `<div class="d-banner" style="--c:${listColour(l)}"><b>${todo.length} date${todo.length === 1 ? '' : 's'} to put in your diary</b>
+    <div class="d-banner-b"><button class="btn tinted" style="--c:${listColour(l)}" data-a="dateAddAll" data-id="${l.id}">${how === 'paper' ? 'Tick all as written in' : how === 'app' ? 'Tick all' : 'Add all ' + todo.length}</button><button class="btn secondary" data-a="setUi" data-k="dpend-${l.id}" data-v="${pend ? '0' : '1'}">${pend ? 'Show everything' : 'Show them'}</button></div></div>`;
+  const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="dp-${l.id}" data-v="all">Everyone’s</button>`, ...membersSorted().map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="dp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
+  html += `<div class="chips" style="margin:12px -16px 0">${pchips}</div>`;
+  if (pend && todo.length) {
+    const rows = todo.map((it) => ({ it, day: dateOcc(it, t, ymd(addDays(new Date(), 400)))[0] || it.due })).sort((a, b) => a.day.localeCompare(b.day));
+    return html + `<div class="section-label"><span>Still to go in your diary</span></div><div class="group">${rows.map((e) => dateRow(e.it, l, e.day)).join('')}</div>`;
+  }
+  // Month calendar
+  const gridE = dateEntries(ym + '-01', ymLast(ym), l).filter(keep);
+  html += dateGrid(l, ym, gridE);
+  if (sel) {
+    const onDay = dateEntries(ymd(addDays(parseYmd(sel), -40)), sel, l).filter(keep).filter((e) => e.day === sel || (!e.it.data?.yearly && dateEnd(e.it) >= sel));
+    html += `<div class="section-label"><span>${sel === t ? 'Today' : fmtDay(parseYmd(sel))}</span><button data-a="newDate" data-id="${l.id}" data-v="${sel}">+ Add</button></div>`;
+    html += onDay.length ? `<div class="group">${onDay.map((e) => dateRow(e.it, l, e.day)).join('')}</div>` : '<p class="hint" style="margin-top:0">Nothing on.</p>';
+  }
+  // Highlights: the rest of this month and next month
+  const nextM = ymAdd(thisM, 1);
+  const sec = (label, from, to) => {
+    const es = dateEntries(from, to, l).filter(keep);
+    return `<div class="section-label"><span>${label}</span><span class="muted">${es.length || ''}</span></div>` + (es.length ? `<div class="group">${es.map((e) => dateRow(e.it, l, e.day)).join('')}</div>` : '<p class="hint" style="margin-top:0">Nothing yet.</p>');
+  };
+  html += sec(`Rest of ${monthName(thisM)}`, t, ymLast(thisM));
+  html += sec(`${monthName(nextM)}`, nextM + '-01', ymLast(nextM));
+  const later = dateEntries(ymAdd(thisM, 2) + '-01', ymd(addDays(new Date(), 366)), l).filter(keep);
+  if (later.length) {
+    const show = ui('dlater-' + l.id, false);
+    html += `<button class="link-btn" data-a="toggleUi" data-k="dlater-${l.id}">${show ? 'Hide' : 'Show'} ${later.length} later in the year</button>`;
+    if (show) html += `<div class="group">${later.map((e) => dateRow(e.it, l, e.day)).join('')}</div>`;
+  }
+  const past = dateEntries(ymd(addDays(new Date(), -60)), ymd(addDays(new Date(), -1)), l).filter(keep).filter((e) => e.it.data?.yearly || dateEnd(e.it) < t).reverse();
+  if (past.length) {
+    const show = ui('dpast-' + l.id, false);
+    html += `<button class="link-btn" data-a="toggleUi" data-k="dpast-${l.id}">${show ? 'Hide' : 'Show'} the last 2 months</button>`;
+    if (show) html += `<div class="group">${past.map((e) => dateRow(e.it, l, e.day)).join('')}</div>`;
+  }
+  return html;
+}
+// Today page: what's coming up, and how many still need to go in my diary
+function datesCard() {
+  const dl = S.data.lists.find((x) => x.type === 'diary');
+  if (!dl) return '';
+  const t = today(), es = dateEntries(t, ymd(addDays(new Date(), 45))).filter((e) => (e.it.assignees || []).includes(S.me) || e.it.created_by === S.me).slice(0, 5);
+  const todo = S.data.lists.filter((x) => x.type === 'diary').reduce((n, x) => n + datesToAdd(x).length, 0);
+  return `<section class="dash-card"><div class="dash-k tap" style="--c:${TYPES.diary.colour}" data-a="go" data-h="#/list/${dl.id}">Dates coming up ›</div>
+    ${es.length ? es.map(({ it, day }) => `<button class="dash-task" data-a="openDate" data-id="${it.id}"><span class="dash-time">${day === t ? 'Today' : fmtDue(day)}</span><span class="dash-tt">${(DCAT[it.data?.cat] || DCAT.other).e} ${esc(it.text)}</span></button>`).join('') : '<div class="dash-sub">Nothing in the next few weeks</div>'}
+    ${todo ? `<button class="link-btn dash-link" data-a="go" data-h="#/list/${dl.id}">${todo} to put in your diary ›</button>` : ''}</section>`;
+}
+
+/* Date sheet: add or edit a date */
+function blankDate(day) { return { text: '', cat: 'other', date: day || '', time: '', endTime: '', endDate: '', where: '', yearly: false, assignees: membersSorted().map((m) => m.id), notes: '' }; }
+function dateDraftFrom(it) { const d = it.data || {}; return { text: it.text, cat: d.cat || 'other', date: it.due || '', time: d.time || '', endTime: d.endTime || '', endDate: d.endDate || '', where: d.where || '', yearly: !!d.yearly, assignees: [...(it.assignees || [])], notes: it.notes || '' }; }
+function dateSheet(s) {
+  const l = getList(s.listId), d = s.draft, it = s.id ? getItem(s.id) : null;
+  const ok = d.text.trim() && d.date;
+  const canDel = it && (isAdmin(l) || it.created_by === S.me);
+  let html = head(it ? 'Date' : 'New date', it ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined,
+    `<button class="txt r" data-a="saveDate" ${ok ? '' : 'disabled style="opacity:.4"'}>${it ? 'Save' : 'Add'}</button>`);
+  html += `<input class="big-input" id="d-title" value="${esc(d.text)}" placeholder="What’s on? e.g. Parents’ evening" data-input="dateField" data-f="text" autocomplete="off">
+    <div class="chips" style="margin:10px -16px 0">${Object.entries(DCAT).map(([k, v]) => `<button class="chip ${d.cat === k ? 'on' : ''}" data-a="dateCat" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
+    <div class="group" style="margin-top:10px">
+      <div class="field"><label>Date</label><input type="date" value="${d.date}" data-change="dateF" data-f="date"></div>
+      <div class="field"><label>Starts</label><input type="time" value="${d.time}" data-change="dateF" data-f="time">${d.time ? '' : '<span class="muted" style="margin-left:6px">All day</span>'}</div>
+      ${d.time ? `<div class="field"><label>Ends</label><input type="time" value="${d.endTime}" data-change="dateF" data-f="endTime"></div>` : ''}
+      ${d.yearly ? '' : `<div class="field"><label>Last day (for trips)</label><input type="date" value="${d.endDate}" min="${d.date}" data-change="dateF" data-f="endDate"></div>`}
+      <div class="field tap" data-a="dateYearly"><label>Every year</label><span style="flex:1"></span><span class="switch ${d.yearly ? 'on' : ''}"></span></div>
+      <div class="field"><label>Where</label><input value="${esc(d.where)}" placeholder="Optional" data-input="dateField" data-f="where"></div>
+    </div>`;
+  const people = membersSorted(), all = people.every((m) => d.assignees.includes(m.id));
+  html += `<div class="section-label"><span>Whose diary does it go in?</span><button data-a="dateAll">${all ? 'Clear' : 'All family'}</button></div>
+    <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="dateWho" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
+    <p class="hint" style="margin-top:6px">${it ? 'Changing the day or time lets everyone know so they can update their diary.' : 'Everyone ticked gets a notification to put it in their diary.'}</p>
+    <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="dateField" data-f="notes">${esc(d.notes)}</textarea></div>`;
+  if (it && (it.assignees || []).length) {
+    html += `<div class="section-label"><span>In their diaries</span></div><div class="group">${it.assignees.map((m) => {
+      const h = diaryHow(l, m), done = dateAdded(it, l, m);
+      return `<div class="field"><label style="display:flex;align-items:center;gap:8px">${avatar(m, 26)}${esc(memberName(m))}</label><span class="muted">${h ? DIARY_HOW[h].e + ' ' : ''}${done ? '✓ In' : 'Not yet'}</span></div>`;
+    }).join('')}</div>`;
+    if (it.assignees.includes(S.me) && diaryHow(l) !== 'feed') html += dateAdded(it, l, S.me)
+      ? `<button class="btn secondary" data-a="dateUnmark" data-id="${it.id}" style="margin-top:12px">✓ In my diary — undo</button>`
+      : `<button class="btn tinted" data-a="dateAdd" data-id="${it.id}" style="--c:${listColour(l)};margin-top:12px">${diaryHow(l) === 'paper' ? '✍️ I’ve written it in' : diaryHow(l) === 'app' ? '👍 Got it' : '📅 Add to my calendar'}</button>`;
+    if (diaryHow(l) !== 'calendar' && diaryHow(l) !== 'google') html += `<button class="link-btn" data-a="dateIcs" data-id="${it.id}">Download a calendar file (.ics)</button>`;
+  }
+  if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteDate">${icon('trash', 18, 2.2)} Delete this date</button>`;
+  if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}</p>`;
+  return html;
+}
+function diaryHowSheet(s) {
+  const l = getList(s.listId), cur = diaryHow(l);
+  let html = head('My diary', '<span></span>') + '<p class="hint" style="margin-top:0">How do you keep your diary? Everyone picks their own — it decides what the button on each date does.</p>';
+  html += `<div class="group">${Object.entries(DIARY_HOW).map(([k, v]) => `<button class="row d-how ${cur === k ? 'on' : ''}" data-a="diaryHowSet" data-v="${k}"><span class="d-how-e">${v.e}</span><div class="row-main"><div class="row-title">${v.n}</div><div class="row-meta"><span>${v.d}</span></div></div>${cur === k ? icon('check', 20, 2.6) : ''}</button>`).join('')}</div>`;
+  const feed = calFeedUrl();
+  if (cur === 'feed' || cur === 'calendar' || cur === 'google') {
+    html += '<div class="section-label"><span>Subscribe — dates appear on their own</span></div>';
+    if (!feed) html += `<p class="hint" style="margin-top:0">${DEMO ? 'Works once the app is connected to Supabase.' : 'One setup step first: run dates.sql and add the “dates” function in Supabase.'}</p>`;
+    else html += `<div class="group">
+        <a class="row" href="${feed.replace(/^https:/, 'webcal:')}"><span class="d-how-e">📱</span><div class="row-main"><div class="row-title">Subscribe on this iPhone</div><div class="row-meta"><span>Opens Calendar — tap Subscribe</span></div></div></a>
+        <button class="row" data-a="diaryCopyFeed"><span class="d-how-e">📧</span><div class="row-main"><div class="row-title">Copy the link for Outlook or Google</div><div class="row-meta"><span>Outlook: Add calendar → Subscribe from web. Google: Other calendars → From URL</span></div></div></button></div>
+      <p class="hint">Only dates ticked for you. Updates every few hours. Some work accounts block subscribed calendars — if yours does, use the Add button on each date. Keep the link to yourself.</p>`;
+  }
+  return html;
+}
+
 /* Watch sheet: add or edit a film, series, sport fixture or event */
 function blankWatch(l) { return { text: '', kind: 'film', date: '', time: '', rating: '', where: [], assignees: [S.me], notes: '', poster: null, year: '', tmdb: null, overview: '', link: null, comp: '', highlights: [] }; }
 function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '', remind: d.remind?.[S.me] ?? undefined }; }
@@ -2479,6 +2774,8 @@ function sheetHtml(s) {
     case 'meal': return mealSheet(s);
     case 'notice': return noticeSheet(s);
     case 'watch': return watchSheet(s);
+    case 'date': return dateSheet(s);
+    case 'diaryHow': return diaryHowSheet(s);
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
     case 'remindSet': { const l = getList(s.listId), cur = myLead(l) > 0; return head('My reminders', '<span></span>') + `<p class="hint" style="margin-top:0">Reminders come 30 minutes before a programme or match starts, and again when it starts. Switch them on for each one with the 🔔 on it — or for everything you’re watching here. Just for you; everyone picks their own.</p>
@@ -2522,7 +2819,7 @@ function newListSheet(s) {
     ${d.type === 'christmas' ? `<div class="past-chips" style="margin-top:10px">${GIFT_OCCASIONS().map((o) => `<button class="chip ${d.title === o ? 'on' : ''}" data-a="nlOccasion" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
     <div class="section-label">Colour</div>
     ${swatchHtml(d.colour, 'data-a="nlColour"')}
-    ${d.type === 'sleep' ? '<p class="hint">Your sleep log is private — only you can see it.</p>' : d.type === 'watch' ? '<p class="hint">The watchlist is shared with the whole family — everyone can add to it and filter it for themselves.</p>' : `<div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
+    ${d.type === 'sleep' ? '<p class="hint">Your sleep log is private — only you can see it.</p>' : d.type === 'watch' ? '<p class="hint">The watchlist is shared with the whole family — everyone can add to it and filter it for themselves.</p>' : d.type === 'diary' ? '<p class="hint">Family dates are shared with the whole family — everyone can add dates, and each person gets a nudge to put them in their own diary.</p>' : `<div class="section-label"><span>Who can see it</span><button data-a="nlAllAdmin">${others.every((m) => d.share[m.id] === 'admin') ? 'Undo admins' : 'Everyone admin'}</button></div>
     <div class="group" style="--indent:60px">${others.map((m) => shareRowHtml(m, d.share[m.id], 'nlShare')).join('')}</div>
     <p class="hint">Only you can change who sees this list. Admins can rename it, change settings and tidy up anyone’s items. Everyone you add gets a notification.</p>`}`;
 }
@@ -3253,7 +3550,7 @@ const A = {
     const id = uid();
     const settings = d.type === 'meals' ? { slots: ['dinner'] } : d.type === 'watch' ? { have: [...DEFAULT_HAVE] } : {};
     if (d.type === 'sleep') d.share = {};
-    if (d.type === 'watch') d.share = Object.fromEntries(membersSorted().filter((m) => m.id !== S.me).map((m) => [m.id, 'admin']));
+    if (d.type === 'watch' || d.type === 'diary') d.share = Object.fromEntries(membersSorted().filter((m) => m.id !== S.me).map((m) => [m.id, 'admin']));
     S.sheets = [];
     await ins('lists', { id, type: d.type, title: d.title.trim(), colour: d.colour, owner: S.me, settings, created_at: new Date().toISOString() });
     const rows = Object.entries(d.share).map(([member, role]) => ({ list_id: id, member, role, added_by: S.me, added_at: new Date().toISOString() }));
@@ -6080,3 +6377,63 @@ if ('serviceWorker' in navigator) {
 applyAppearance();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyAppearance);
 start();
+
+/* Family dates: actions */
+async function saveDateDraft(s) {
+  const d = s.draft, l = getList(s.listId);
+  const data = { cat: d.cat, time: d.time || null, endTime: d.time && d.endTime ? d.endTime : null, endDate: !d.yearly && d.endDate && d.endDate > d.date ? d.endDate : null, where: d.where.trim() || null, yearly: d.yearly || null };
+  const row = { text: d.text.trim(), due: d.date, assignees: d.assignees, notes: d.notes.trim() || null };
+  if (s.id) {
+    const it = getItem(s.id), old = it.data || {};
+    const moved = it.due !== d.date || (old.time || null) !== data.time || (old.endTime || null) !== data.endTime || (old.endDate || null) !== data.endDate || !!old.yearly !== !!d.yearly;
+    row.data = { ...old, ...data };
+    // A new day or time: everyone needs to update their diary, and the calendar file gets a newer version
+    if (moved) { row.data.added = {}; row.data.seq = (old.seq || 0) + 1; }
+    await upd('items', { id: s.id }, row);
+    return;
+  }
+  await ins('items', newItem(l, row.text, { ...row, data }));
+}
+Object.assign(A, {
+  newDate: (el) => openSheet({ kind: 'date', listId: el.dataset.id, draft: blankDate(el.dataset.v), focus: 'd-title' }),
+  openDate: (el) => { const it = getItem(el.dataset.id); if (it) openSheet({ kind: 'date', id: it.id, listId: it.list_id, draft: dateDraftFrom(it) }); },
+  dateCat: (el) => { const d = topSheet().draft; d.cat = el.dataset.v; if (d.cat === 'birthday' && !topSheet().id) d.yearly = true; renderSheets(true); },
+  dateYearly: () => { const d = topSheet().draft; d.yearly = !d.yearly; renderSheets(true); },
+  dateWho: (el) => { const d = topSheet().draft, m = el.dataset.m; d.assignees = d.assignees.includes(m) ? d.assignees.filter((x) => x !== m) : [...d.assignees, m]; renderSheets(true); },
+  dateAll: () => { const d = topSheet().draft, ids = membersSorted().map((m) => m.id); d.assignees = ids.every((m) => d.assignees.includes(m)) ? [] : ids; renderSheets(true); },
+  saveDate: async () => {
+    const s = topSheet();
+    if (!s.draft.text.trim() || !s.draft.date) return;
+    S.sheets.pop();
+    await saveDateDraft(s);
+    renderSheets(true);
+    const others = s.draft.assignees.filter((m) => m !== S.me).length;
+    toast(s.id ? 'Saved' : others ? `Added — ${others === 1 ? memberName(s.draft.assignees.find((m) => m !== S.me)) + ' gets' : 'the others get'} a nudge to put it in their diary` : 'Added');
+  },
+  deleteDate: async () => {
+    const s = topSheet();
+    S.sheets.pop(); renderSheets(true);
+    await binItems([getItem(s.id)]);
+  },
+  dateAdd: (el) => { const it = getItem(el.dataset.id); if (!it) return; if (topSheet()?.kind === 'date') { S.sheets.pop(); renderSheets(true); } dateDo(getList(it.list_id), [it]); },
+  dateUnmark: async (el) => { const it = getItem(el.dataset.id); if (!it) return; await markAdded([it], false); if (topSheet()?.kind === 'date') renderSheets(true); toast('Marked as not in your diary yet'); },
+  dateAddAll: (el) => { const l = getList(el.dataset.id); const todo = datesToAdd(l); if (todo.length) dateDo(l, todo); },
+  dateIcs: (el) => { const it = getItem(el.dataset.id); if (it) openIcs([it]); },
+  dateDay: (el) => { const k = 'dsel-' + el.dataset.id; S.ui[k] = S.ui[k] === el.dataset.v ? null : el.dataset.v; render(); },
+  dateMonth: (el) => { const k = 'dmon-' + el.dataset.id; S.ui[k] = ymAdd(ui(k, today().slice(0, 7)), +el.dataset.v); S.ui['dsel-' + el.dataset.id] = null; render(); },
+  diaryHowOpen: (el) => { ensureCalToken().then(() => { if (topSheet()?.kind === 'diaryHow') renderSheets(true); }); openSheet({ kind: 'diaryHow', listId: el.dataset.id }); },
+  diaryHowSet: async (el) => {
+    const s = topSheet(), l = getList(s.listId), v = el.dataset.v;
+    const settings = { ...(l.settings || {}), how: { ...(l.settings?.how || {}), [S.me]: v } };
+    await upd('lists', { id: l.id }, { settings });
+    if (s.then?.length) { S.sheets.pop(); renderSheets(true); const items = s.then.map(getItem).filter(Boolean); if (items.length && v !== 'feed') dateDo(getList(l.id), items); return; }
+    renderSheets(true);
+  },
+  diaryCopyFeed: async () => { const u = calFeedUrl(); if (!u) return; try { await navigator.clipboard.writeText(u); toast('Link copied — paste it into Outlook'); } catch { toast('Couldn’t copy'); } },
+});
+Object.assign(INPUT, {
+  dateField: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; const ok = d.text.trim() && d.date; const b = $('[data-a="saveDate"]'); if (b) { b.disabled = !ok; b.style.opacity = ok ? 1 : 0.4; } },
+});
+Object.assign(CHANGE, {
+  dateF: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; if (el.dataset.f === 'date' && d.endDate && d.endDate < d.date) d.endDate = ''; renderSheets(true); },
+});
