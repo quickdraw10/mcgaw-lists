@@ -1,6 +1,17 @@
 -- McGaw Lists — Watchlist "Remind me": 30 minutes before AND when it starts (December 2026)
--- Replaces the reminder job from watch-reminders.sql. Run once in Supabase → SQL editor. Safe to run again.
+-- Works on its own (no need to run watch-reminders.sql first). Run once in Supabase → SQL editor. Safe to run again.
 -- Reminders are now off unless someone switches them on for a programme (or for everything in My reminders).
+
+create extension if not exists pg_cron;
+
+create table if not exists watch_reminded (
+  item_id   uuid not null,
+  member    text not null,
+  starts_at timestamptz not null,
+  stage     text not null default 'soon',
+  primary key (item_id, member, starts_at, stage)
+);
+alter table watch_reminded enable row level security;  -- no policies: only the database job uses it
 
 alter table watch_reminded add column if not exists stage text not null default 'soon';
 alter table watch_reminded drop constraint if exists watch_reminded_pkey;

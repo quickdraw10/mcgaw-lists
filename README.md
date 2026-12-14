@@ -170,7 +170,7 @@ A private list: tap **Going to sleep** and **I'm awake** (also on the Today page
 
 ## Watchlist reminders
 Each upcoming programme with a time has a 🔔 on its row and a "Remind me" switch inside it. Switch it on and you get two phone notifications: 30 minutes before it starts, and another when it's starting. Reminders are off unless you switch them on; the 🔔 button at the top of the Watchlist can turn them on for everything you're watching.
-Setup: Supabase → SQL editor → run `supabase/watch-reminders.sql` (needs `watch.sql` first), then `supabase/watch-reminders-2.sql`. It checks every 2 minutes using the database's built-in scheduler (pg_cron) and sends through the existing notification set-up.
+Setup: Supabase → SQL editor → run `supabase/watch-reminders.sql` (needs `watch.sql` first), or just `supabase/watch-reminders-2.sql` on its own. It checks every 2 minutes using the database's built-in scheduler (pg_cron) and sends through the existing notification set-up.
 
 ## Scan text
 Read the text in a photo, the camera or a PDF — shopping lists, school letters, recipes, receipts, handwriting — then copy it, add the items to a list (dates from letters become due dates on to-do lists), or pin it to the notice board. Camera button in the add bar of shopping, to-do, work, gift and packing lists; also Family → Tools → Scan text.
