@@ -751,6 +751,10 @@ function route() {
 }
 const go = (hash) => { location.hash = hash; };
 
+document.addEventListener('scroll', (e) => {
+  if (e.target?.id !== 'view') return;
+  const nav = e.target.querySelector('.nav'); if (nav) nav.classList.toggle('stuck', e.target.scrollTop > 60);
+}, true);
 function render() {
   if (typeof OWN_MEMO !== 'undefined') OWN_MEMO = new Map();
   const app = $('#view');
@@ -1384,6 +1388,7 @@ function listView(id) {
   const people = listMembers(l).map((m) => m.id);
   const head = `<div class="nav">
       <button class="back" data-a="go" data-h="#/">${icon('chevL', 22, 2.4)}Back</button>
+      <span class="nav-title">${esc(l.title)}</span>
       <div class="actions">
         <button data-a="share" data-id="${l.id}" aria-label="Sharing">${avatarStack(people, 28)}</button>
         ${EXPORT_TYPES.includes(l.type) ? `<button class="icon-btn" data-a="exportList" data-id="${l.id}" aria-label="Send this list">${icon('send', 20, 2.2)}</button>` : ''}

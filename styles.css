@@ -1159,3 +1159,16 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .toast-act { flex: none; white-space: nowrap; }
 .buyer-names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pill-btn.danger-pill { margin-left: 6px; background: color-mix(in srgb, #FF3B30 12%, transparent); color: #FF3B30; }
+
+/* Back (and the list's buttons) stay at the top while you scroll a list */
+#view .nav:has(.back) {
+  position: sticky; top: 0; z-index: 20;
+  margin-top: calc(-1 * (var(--safe-t) + 8px)); padding-top: calc(var(--safe-t) + 8px); padding-bottom: 4px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(18px); backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--bg) 88%, transparent); clip-path: inset(0 -100vmax);
+}
+#view .nav:has(.back).stuck { border-bottom: .5px solid var(--sep); }
+#view .nav .nav-title { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
+#view .nav.stuck .nav-title { opacity: 1; }
+#view .nav:has(.back) { top: calc(-1 * (var(--safe-t) + 8px)); background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--bg) 94%, transparent); }
