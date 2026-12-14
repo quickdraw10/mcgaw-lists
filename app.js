@@ -1826,7 +1826,14 @@ const DEFAULT_HAVE = ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sp
 const KIND = { film: { n: 'Film', e: '🎬' }, series: { n: 'Series', e: '📺' }, sport: { n: 'Sport', e: '🏆' }, event: { n: 'Event', e: '🎟️' } };
 const REMIND_OPTS = [[0, 'Off'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [1440, '1 day']];
 const remindLabel = (m) => (REMIND_OPTS.find(([v]) => v === m)?.[1] || `${m} min`);
-const myLead = (l) => { const v = l?.settings?.remind?.[S.me]; return v === undefined || v === null ? 30 : +v; };
+// Reminders are off unless switched on for a programme (or for everything, in My reminders)
+const myLead = (l) => { const v = l?.settings?.remind?.[S.me]; return v === undefined || v === null ? 0 : +v; };
+const remindOn = (it, l, m = S.me) => { const v = it.data?.remind?.[m]; const on = v === undefined || v === null ? (l?.settings?.remind?.[m] ?? 0) > 0 : +v > 0; return on && (it.assignees || []).includes(m); };
+async function setRemind(it, on) {
+  const data = { ...(it.data || {}), remind: { ...(it.data?.remind || {}), [S.me]: on ? 30 : 0 } };
+  const assignees = on && !(it.assignees || []).includes(S.me) ? [...(it.assignees || []), S.me] : it.assignees;
+  await upd('items', { id: it.id }, { data, assignees });
+}
 const RATINGS = ['U', 'PG', '12A', '12', '15', '18'];
 const RATING_C = { U: '#2E9E44', PG: '#E8B100', '12A': '#F08A00', 12: '#F08A00', 15: '#E5317E', 18: '#D7191C', R18: '#8B0000' };
 const FIX_PRESETS = [
@@ -1910,6 +1917,7 @@ function watchRow(it, l) {
   const cd = d.cd && (S.data.countdowns || []).find((c) => c.id === d.cd);
   if (cd) meta.push(`<button class="pill purple" data-a="editCd" data-id="${cd.id}">⏱ ${esc(cdShort(cd))}</button>`);
   if (d.kind === 'sport' && !live.length) meta.push('<span class="pill">Channel TBC</span>');
+  const bell = it.due && d.time && !it.done && it.due >= today() ? `<button class="w-bell ${remindOn(it, l) ? 'on' : ''}" data-a="watchBell" data-id="${it.id}" aria-label="Remind me">${remindOn(it, l) ? '🔔' : '🔕'}</button>` : '';
   const crest = !d.poster && teamCrest(it);
   const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest ${/formula-1|wrc/.test(crest) ? 'wide' : ''}"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
   return `<div class="row item wrow ${it.done ? 'done' : ''}" data-iid="${it.id}">
@@ -1918,7 +1926,7 @@ function watchRow(it, l) {
       <div class="w-body"><div class="row-title">${esc(it.text)}</div>
         <div class="row-meta">${meta.join('')}</div>
         ${live.length ? `<div class="w-svcs">${live.slice(0, 6).map((w) => svcBadge(l, w)).join('')}${rent.length ? `<span class="w-rent">or rent</span>` : ''}</div>` : rent.length ? `<div class="w-svcs"><span class="w-rent">Rent/buy:</span>${rent.slice(0, 4).map((w) => svcBadge(l, w)).join('')}</div>` : ''}
-        <div class="w-who">${watchWho(l, it)}</div></div></div></div>`;
+        <div class="w-who">${watchWho(l, it)}</div></div></div>${bell}</div>`;
 }
 // The watchlist belongs to the whole family: make sure everyone can see and edit it
 const famShared = new Set();
@@ -2022,8 +2030,9 @@ function watchSheet(s) {
   const all = watchEveryone(l, d.assignees);
   html += `<div class="section-label"><span>Watch with</span>${people.length > 1 ? `<button data-a="watchAll">${all ? 'Clear' : 'All family'}</button>` : ''}</div>
     <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="watchWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
-    ${d.time ? `<div class="section-label"><span>Remind me</span><span class="muted">${d.assignees.includes(S.me) ? '' : 'add yourself to Watch with'}</span></div>
-    <div class="past-chips"><button class="chip ${d.remind === undefined ? 'on' : ''}" data-a="watchRemind" data-v="">As usual (${myLead(l) ? remindLabel(myLead(l)) : 'off'})</button>${REMIND_OPTS.map(([v, n]) => `<button class="chip ${d.remind === v ? 'on' : ''}" data-a="watchRemind" data-v="${v}">${v ? n + ' before' : 'Off'}</button>`).join('')}</div>` : ''}
+    ${(() => { const on = d.remind === undefined ? myLead(l) > 0 && d.assignees.includes(S.me) : d.remind > 0;
+      return `<div class="group" style="margin-top:12px"><div class="field tap ${d.date && d.time ? '' : 'disabled'}" data-a="${d.date && d.time ? 'watchRemindToggle' : ''}"><label>🔔 Remind me</label><span style="flex:1"></span><span class="switch ${on && d.date && d.time ? 'on' : ''}"></span></div></div>
+      <p class="hint" style="margin-top:6px">${d.date && d.time ? (on ? 'You’ll get a notification 30 minutes before, and another when it starts.' : 'Switch on for a notification 30 minutes before, and another when it starts.') : 'Add a date and time to get a reminder.'}</p>`; })()}
     <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
   if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteWatch">${icon('trash', 18, 2.2)} Remove from the watchlist</button>`;
   if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · watched${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
@@ -2472,9 +2481,11 @@ function sheetHtml(s) {
     case 'watch': return watchSheet(s);
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
-    case 'remindSet': { const l = getList(s.listId), cur = myLead(l); return head('My reminders', '<span></span>') + `<p class="hint" style="margin-top:0">A notification on your phone before anything you’re watching starts — sport, live events and anything with a time. This is just for you; everyone picks their own.</p>
-      <div class="group">${REMIND_OPTS.map(([v, n]) => `<div class="field tap" data-a="remindPick" data-v="${v}"><label>${v ? n + ' before' : 'No reminders'}</label><span style="flex:1"></span>${cur === v ? '<span style="color:var(--accent);font-weight:700">✓</span>' : ''}</div>`).join('')}</div>
-      <p class="hint">You can change it for a single programme when you open it. Reminders only go to the people in “Watch with”, and need notifications turned on for this app.</p>`; }
+    case 'remindSet': { const l = getList(s.listId), cur = myLead(l) > 0; return head('My reminders', '<span></span>') + `<p class="hint" style="margin-top:0">Reminders come 30 minutes before a programme or match starts, and again when it starts. Switch them on for each one with the 🔔 on it — or for everything you’re watching here. Just for you; everyone picks their own.</p>
+      <div class="group">
+        <div class="field tap" data-a="remindPick" data-v="0"><label>Only the ones I switch on</label><span style="flex:1"></span>${!cur ? '<span style="color:var(--accent);font-weight:700">✓</span>' : ''}</div>
+        <div class="field tap" data-a="remindPick" data-v="30"><label>Everything I’m watching</label><span style="flex:1"></span>${cur ? '<span style="color:var(--accent);font-weight:700">✓</span>' : ''}</div></div>
+      <p class="hint">Reminders need notifications turned on for this app.</p>`; }
     case 'sleep': return sleepSheet(s);
     case 'essentials': return essentialsSheet(s);
     case 'install': return installSheet();
@@ -5887,6 +5898,14 @@ Object.assign(A, {
   },
   ourTv: (el) => openSheet({ kind: 'ourTv', listId: el.dataset.id }),
   watchRemind: (el) => { topSheet().draft.remind = el.dataset.v === '' ? undefined : +el.dataset.v; renderSheets(true); },
+  watchRemindToggle: () => {
+    const s = topSheet(), d = s.draft, l = getList(s.listId);
+    const on = d.remind === undefined ? myLead(l) > 0 && d.assignees.includes(S.me) : d.remind > 0;
+    d.remind = on ? 0 : 30;
+    if (!on && !d.assignees.includes(S.me)) d.assignees = [...d.assignees, S.me];
+    renderSheets(true);
+  },
+  watchBell: async (el) => { const it = getItem(el.dataset.id), l = getList(it.list_id), on = !remindOn(it, l); await setRemind(it, on); toast(on ? '🔔 Reminder on — 30 minutes before and when it starts' : 'Reminder off'); },
   remindSet: (el) => openSheet({ kind: 'remindSet', listId: el.dataset.id }),
   remindPick: async (el) => {
     const l = getList(topSheet().listId);

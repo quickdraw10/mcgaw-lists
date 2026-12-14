@@ -1172,3 +1172,6 @@ select option:checked { background-color: var(--accent); color: #fff; }
 #view .nav .nav-title { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
 #view .nav.stuck .nav-title { opacity: 1; }
 #view .nav:has(.back) { top: calc(-1 * (var(--safe-t) + 8px)); background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--bg) 94%, transparent); }
+.w-bell { flex: none; align-self: center; width: 38px; height: 38px; border-radius: 50%; font-size: 18px; display: grid; place-items: center; opacity: .45; }
+.w-bell.on { opacity: 1; background: color-mix(in srgb, #FF9500 16%, transparent); }
+.field.disabled { opacity: .5; }
