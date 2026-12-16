@@ -427,7 +427,7 @@ async function handle(req: Request) {
     const fromNct = await nct(now);
     if (fromNct && fromNct.length) {
       const rows: Any[] = fromNct.filter((d) => d.when.getTime() >= now.getTime() - 60000).sort((a, b) => a.when.getTime() - b.when.getTime()).slice(0, 6)
-        .map((d) => ({ line: d.line, dest: tidyDest(d.dest), scheduled: d.when.toISOString(), expected: d.live ? d.when.toISOString() : null, live: d.live, vehicle: null }));
+        .map((d) => ({ line: d.line, dest: d.dest || "City", scheduled: d.when.toISOString(), expected: d.live ? d.when.toISOString() : null, live: d.live, vehicle: null }));
       // Fewer than a few buses listed? Top up with later timetable times
       if (rows.length < 4) {
         try {

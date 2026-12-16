@@ -499,11 +499,11 @@ class DemoStore {
   async bus() {
     // Demo: a pretend board so you can see how it looks
     const t = (m) => new Date(Date.now() + m * 60000).toISOString();
-    return { stop: 'Lady Bay, Primary School', towards: 'City Centre', live: true, updated: new Date().toISOString(), departures: [
-      { line: '11', dest: 'City Centre', scheduled: t(2), expected: t(4), live: true },
-      { line: '11C', dest: 'City Centre', scheduled: t(14), expected: t(14), live: true },
-      { line: '11', dest: 'City Centre', scheduled: t(26), expected: null, live: false },
-      { line: '11', dest: 'City Centre', scheduled: t(41), expected: null, live: false }] };
+    return { stop: 'Lady Bay, Primary School', towards: 'City Centre', live: true, source: 'nct', updated: new Date().toISOString(), departures: [
+      { line: '11', dest: 'City Loop', scheduled: t(2), expected: t(4), live: true },
+      { line: '11C', dest: 'City Loop', scheduled: t(14), expected: t(14), live: true },
+      { line: '11', dest: 'City Loop', scheduled: t(26), expected: null, live: false },
+      { line: '11', dest: 'City Loop', scheduled: t(41), expected: null, live: false }] };
   }
 }
 
@@ -1031,31 +1031,33 @@ async function busFetch(force) {
   const el = document.getElementById('busboard');
   if (el) el.outerHTML = busBoard(true, route().name === 'today');
 }
+const BUS_OP = '<span class="bb-op" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><rect x="5" y="3.5" width="14" height="14" rx="3" fill="none" stroke="#062" stroke-width="2"/><path d="M5 11h14M8 20.5v-3M16 20.5v-3" stroke="#062" stroke-width="2" stroke-linecap="round"/></svg></span>';
 function busRow(d) {
   const when = new Date(d.expected || d.scheduled);
   const mins = Math.round((when - Date.now()) / 60000);
-  // Like the real stop: live buses count down in minutes, timetable-only buses show the clock time
-  const right = d.expected ? (mins <= 1 ? 'Due' : `${mins} min`) : when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  // Like the screen at the stop: tracked buses count down ("Due", "5 mins"); timetable-only buses show the clock time
+  const right = d.expected ? (mins <= 0 ? 'Due' : mins === 1 ? '1 min' : `${mins} mins`) : when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const late = d.expected && d.scheduled && new Date(d.expected) - new Date(d.scheduled) > 120000;
-  return `<div class="bb-row"><span class="bb-line">${esc(d.line)}</span><span class="bb-dest">${esc(d.dest)}</span><span class="bb-time ${late ? 'late' : ''}">${right}</span></div>`;
+  return `<div class="bb-row"><span class="bb-line">${esc(d.line)}</span><span class="bb-dest">${esc(d.dest)}</span>${BUS_OP}<span class="bb-time ${late ? 'late' : ''} ${d.expected ? 'live' : ''}">${right}</span></div>`;
 }
 function busBoard(skipFetch, always) {
   if (!skipFetch) setTimeout(() => busFetch(), 0);
   if (BUS.missing && !always) return '';
-  if (BUS.missing) return `<div class="busboard" id="busboard" data-a="busRefresh"><div class="bb-head"><span>Lady Bay, Primary School</span></div><div class="bb-msg">Bus times aren’t set up yet — the “bus” function wasn’t found in Supabase. Tap to try again.</div></div>`;
   const D = BUS.data;
   const clock = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   let body;
-  if (!D && !BUS.err) body = '<div class="bb-msg">Getting bus times…</div>';
+  if (BUS.missing) body = '<div class="bb-msg">Bus times aren’t set up yet — the “bus” function wasn’t found in Supabase. Tap to try again.</div>';
+  else if (!D && !BUS.err) body = '<div class="bb-msg">Getting bus times…</div>';
   else if (!D) body = `<div class="bb-msg">${esc(BUS.err)}</div>`;
   else if (!D.departures.length) body = '<div class="bb-msg">No more buses today</div>';
-  else body = D.departures.slice(0, 4).map(busRow).join('');
-  const foot = D ? (D.source === 'nct' ? (D.departures.some((d) => d.expected) ? 'Live times from NCT — same as the stop' : 'NCT times — no live tracking right now') : D.live === false ? 'Timetable times — live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Live estimates from bus positions' : 'Timetable times') : '';
+  else body = D.departures.slice(0, 3).map(busRow).join('');
+  const src = !D ? '' : D.source === 'nct' ? (D.departures.some((d) => d.expected) ? 'Live times from NCT' : 'Timetable times · no buses tracked yet') : D.live === false ? 'Timetable times · live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Estimated from bus positions' : 'Timetable times';
   return `<div class="busboard" id="busboard" data-a="busRefresh" role="region" aria-label="Bus departures">
-    <div class="bb-head"><span>${esc(D?.stop || 'Lady Bay, Primary School')}</span><span class="bb-clock" data-busclock>${clock}</span></div>
-    <div class="bb-sub">Towards ${esc(D?.towards || 'City Centre')}</div>
-    ${body}
-    ${foot ? `<div class="bb-foot">${foot}${BUS.err && D ? ' · couldn’t refresh' : ''}</div>` : ''}
+    <div class="bb-panel">
+      <div class="bb-tile"><b data-busclock>${clock}</b><span>Lady Bay</span></div>
+      <div class="bb-rows">${body}</div>
+    </div>
+    <div class="bb-foot"><span>${esc(D?.stop || 'Lady Bay, Primary School')} → ${esc((D?.towards || 'City Centre').replace(/ Centre$/, ''))}</span>${src ? `<span>${src}${BUS.err && D ? ' · couldn’t refresh' : ''}</span>` : ''}</div>
   </div>`;
 }
 // Refresh every 30 seconds while the home screen is showing
