@@ -1,7 +1,8 @@
 // McGaw Lists — live bus departure board.
 // Lady Bay, adj Primary School (Trent Boulevard), towards the city: NCT Green 11 / 11C.
 //
-// Data: the Bus Open Data Service (BODS). Timetables come from NCT's published TransXChange
+// Data: first NCT's own stop page (the same "Due / 3 mins" as the screen at the stop); if that
+// can't be read, the Bus Open Data Service (BODS). Timetables come from NCT's published TransXChange
 // dataset (cached for a day); live bus positions come from BODS SIRI-VM every call (cached ~20s).
 // BODS gives positions, not predictions, so "expected" times are estimates: each bus is matched to
 // its timetabled journey, its lateness is worked out from where it is now, and that lateness is
@@ -242,7 +243,7 @@ async function addStopLocations(s: Schedule) {
    The timetable is kept in bus_cache and only rebuilt when NCT publish a new one. The board never
    waits for a rebuild: it uses the saved copy and checks for a new timetable in the background
    (at most every 12 hours, and not again for 2 hours if a check fails). */
-const memo: { sched?: { at: number; s: Schedule }; live?: { at: number; v: Any[] } } = {};
+const memo: { sched?: { at: number; s: Schedule }; live?: { at: number; v: Any[] }; nct?: { at: number; v: Any[] | null } } = {};
 const H = 3600e3;
 async function saveCache(data: Any) {
   await getDb().from("bus_cache").upsert({ key: "schedule", data, updated_at: new Date().toISOString() });
@@ -300,6 +301,58 @@ async function live(): Promise<Any[]> {
   if (r.status === 401 || r.status === 403) throw new Error("The Bus Open Data key isn’t right — check BODS_API_KEY in Supabase");
   const v = r.ok ? parseSiri(await r.text()) : [];
   memo.live = { at: Date.now(), v };
+  return v;
+}
+
+/* ---------- NCT's own stop page: the same "Due / 3 mins" as the screen at the stop ----------
+   NCT publish no feed for this, so we read their public stop page (nctx.co.uk/stops/<stop>).
+   If the page can't be read or its layout changes, the board falls back to the estimates below. */
+const NCT_PAGES = (stop: string) => [`https://www.nctx.co.uk/stops/${stop}`, `https://apps.nctx.co.uk/stops/${stop}`];
+const strip = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&(#39|#x27|rsquo|lsquo);/g, "'").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+export function nctWhen(text: string, now: Date): Date | null {
+  const t = text.trim().toLowerCase();
+  if (/^due\b|^now\b/.test(t)) return now;
+  const m = /^(\d+)\s*min/.exec(t);
+  if (m) return new Date(now.getTime() + +m[1] * 60000);
+  const c = /^(\d{1,2}):(\d{2})/.exec(t);
+  if (c) {
+    const { ymd, mins } = londonParts(now);
+    let at = +c[1] * 60 + +c[2];
+    if (at < mins - 120) at += 1440; // e.g. 00:10 seen at 23:50 is tomorrow
+    return atLondon(ymd, at);
+  }
+  return null;
+}
+export function parseNct(html: string, now = new Date()) {
+  const out: { line: string; dest: string; text: string; live: boolean; when: Date }[] = [];
+  const push = (line: string, dest: string, text: string, live: boolean) => { const when = nctWhen(text, now); if (line && when) out.push({ line: line.trim(), dest: dest.trim(), text: text.trim(), live, when }); };
+  // 1. The departure board's markup: one "single-visit" block per bus
+  for (const b of html.split(/class="[^"]*\bsingle-visit\b(?!__)[^"]*"/).slice(1)) {
+    const g = (cls: string) => { const m = new RegExp(`class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)</(?:p|div|span|time)>`).exec(b); return m ? strip(m[1]) : ""; };
+    const exp = g("single-visit__time--expected"), aim = g("single-visit__time--aimed");
+    push(g("single-visit__name"), g("single-visit__description"), exp || aim, !!exp);
+  }
+  // 2. Or the screen-reader text: "Service - 11. Destination - City. Departure time - 3 mins. Departure 1 of 30. Live."
+  if (!out.length) {
+    const re = /Service\s*-\s*([^.]+?)\.\s*Destination\s*-\s*(.+?)\.\s*Departure time\s*-\s*([^.]+?)\.(?:\s*Departure \d+ of \d+\.)?\s*(Live|Scheduled)/gi;
+    for (const m of strip(html).matchAll(re)) push(m[1], m[2], m[3], /live/i.test(m[4]));
+  }
+  return out;
+}
+async function nct(now: Date) {
+  if (memo.nct && Date.now() - memo.nct.at < 20000) return memo.nct.v;
+  let parsed: ReturnType<typeof parseNct> | null = null;
+  for (const url of NCT_PAGES(CFG.stop)) {
+    try {
+      const r = await fetcher(url, { headers: { "User-Agent": "Mozilla/5.0 (McGaw family bus board)", "Accept": "text/html" } });
+      if (!r.ok) { console.warn("nct page", url, r.status); continue; }
+      parsed = parseNct(await r.text(), now);
+      console.log("nct page", url, "departures read:", parsed.length);
+      if (parsed.length) break;
+    } catch (e) { console.warn("nct page", url, (e as Error).message); }
+  }
+  const v = parsed && parsed.length ? parsed.filter((d) => CFG.lines.includes(d.line.toUpperCase())) : null;
+  memo.nct = { at: Date.now(), v };
   return v;
 }
 
@@ -369,10 +422,26 @@ async function handle(req: Request) {
   if (!env("BODS_API_KEY")) return json({ error: "Add your Bus Open Data key (BODS_API_KEY) in Supabase" }, 400);
   try {
     const now = new Date();
+    const head = { stop: CFG.stopName, towards: CFG.towards, updated: now.toISOString() };
+    // 1. NCT's own predictions — what the screen at the stop shows
+    const fromNct = await nct(now);
+    if (fromNct && fromNct.length) {
+      const rows: Any[] = fromNct.filter((d) => d.when.getTime() >= now.getTime() - 60000).sort((a, b) => a.when.getTime() - b.when.getTime()).slice(0, 6)
+        .map((d) => ({ line: d.line, dest: tidyDest(d.dest), scheduled: d.when.toISOString(), expected: d.live ? d.when.toISOString() : null, live: d.live, vehicle: null }));
+      // Fewer than a few buses listed? Top up with later timetable times
+      if (rows.length < 4) {
+        try {
+          const last = rows.length ? Date.parse(rows[rows.length - 1].scheduled) : 0;
+          for (const r of board(await schedule(), [], now, 8)) if (rows.length < 6 && Date.parse(r.scheduled) > last + 90000) rows.push({ ...r, expected: null, live: false });
+        } catch (e) { console.warn("timetable top-up", (e as Error).message); }
+      }
+      return json({ ...head, live: true, source: "nct", departures: rows });
+    }
+    // 2. Otherwise our own estimate from the timetable and bus positions
     const s = await schedule();
     let vehicles: Any[] = [], liveOk = true;
     try { vehicles = await live(); } catch (e) { liveOk = false; console.warn("live", (e as Error).message); }
-    return json({ stop: CFG.stopName, towards: CFG.towards, updated: now.toISOString(), live: liveOk, departures: board(s, vehicles, now) });
+    return json({ ...head, live: liveOk, source: "bods", departures: board(s, vehicles, now) });
   } catch (e) {
     console.error(e);
     return json({ error: (e as Error).message || "Couldn’t get bus times" }, 500);

@@ -1050,7 +1050,7 @@ function busBoard(skipFetch, always) {
   else if (!D) body = `<div class="bb-msg">${esc(BUS.err)}</div>`;
   else if (!D.departures.length) body = '<div class="bb-msg">No more buses today</div>';
   else body = D.departures.slice(0, 4).map(busRow).join('');
-  const foot = D ? (D.live === false ? 'Timetable times — live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Live estimates from bus positions' : 'Timetable times') : '';
+  const foot = D ? (D.source === 'nct' ? (D.departures.some((d) => d.expected) ? 'Live times from NCT — same as the stop' : 'NCT times — no live tracking right now') : D.live === false ? 'Timetable times — live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Live estimates from bus positions' : 'Timetable times') : '';
   return `<div class="busboard" id="busboard" data-a="busRefresh" role="region" aria-label="Bus departures">
     <div class="bb-head"><span>${esc(D?.stop || 'Lady Bay, Primary School')}</span><span class="bb-clock" data-busclock>${clock}</span></div>
     <div class="bb-sub">Towards ${esc(D?.towards || 'City Centre')}</div>
