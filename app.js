@@ -1031,8 +1031,6 @@ async function busFetch(force) {
   const el = document.getElementById('busboard');
   if (el) el.outerHTML = busBoard(true, route().name === 'today');
 }
-// Lady Bay heron — an original emblem for the bus board tile
-const HERON = '<svg class="bb-heron" viewBox="0 0 48 64" aria-hidden="true" fill="currentColor"><path d="M34.5 6.2c-2.4-.2-4.3 1.2-5 3.3L17.8 12.2l11.6-.2c.4 1.4 1.4 2.4 2.7 2.9-1.2 2.6-3.6 4.6-5.8 6.8-2.6 2.6-4.2 5.4-3.6 8.6-5.2 1.4-9.4 5.6-10.4 11.4-.4 2.2-.2 4 .2 5.4 3-3.4 7.5-5.4 11.8-6.4 3.5-.8 6.3-3.6 6.9-7.4.5-3.3-1.1-6.2-3.6-7.6 1.8-1.8 4.1-3.7 5.6-6.3 1.4-2.4 1.3-5.2-.1-7.1-.8-1-1.9-1.6-2.6-1.4z"/><path d="M24.2 40.4h1.9v17.2h3.6v1.7h-5.5zM21 40.9h1.8v15.4l-3.4 3h-2.4l4-3.6z"/></svg>';
 const BUS_OP = '<span class="bb-op" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><rect x="5" y="3.5" width="14" height="14" rx="3" fill="none" stroke="#062" stroke-width="2"/><path d="M5 11h14M8 20.5v-3M16 20.5v-3" stroke="#062" stroke-width="2" stroke-linecap="round"/></svg></span>';
 function busRow(d) {
   const when = new Date(d.expected || d.scheduled);
@@ -1056,7 +1054,7 @@ function busBoard(skipFetch, always) {
   const src = !D ? '' : D.source === 'nct' ? (D.departures.some((d) => d.expected) ? 'Live times from NCT' : 'Timetable times · no buses tracked yet') : D.live === false ? 'Timetable times · live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Estimated from bus positions' : 'Timetable times';
   return `<div class="busboard" id="busboard" data-a="busRefresh" role="region" aria-label="Bus departures">
     <div class="bb-panel">
-      <div class="bb-tile">${HERON}<b data-busclock>${clock}</b><span>Lady Bay</span></div>
+      <div class="bb-tile"><b data-busclock>${clock}</b><span>Lady Bay</span></div>
       <div class="bb-rows">${body}</div>
     </div>
     <div class="bb-foot"><span>${esc(D?.stop || 'Lady Bay, Primary School')} → ${esc((D?.towards || 'City Centre').replace(/ Centre$/, ''))}</span>${src ? `<span>${src}${BUS.err && D ? ' · couldn’t refresh' : ''}</span>` : ''}</div>
