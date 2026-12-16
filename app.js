@@ -1054,7 +1054,7 @@ function busBoard(skipFetch, always) {
   const src = !D ? '' : D.source === 'nct' ? (D.departures.some((d) => d.expected) ? 'Live times from NCT' : 'Timetable times · no buses tracked yet') : D.live === false ? 'Timetable times · live tracking unavailable' : D.departures.some((d) => d.expected) ? 'Estimated from bus positions' : 'Timetable times';
   return `<div class="busboard" id="busboard" data-a="busRefresh" role="region" aria-label="Bus departures">
     <div class="bb-panel">
-      <div class="bb-tile"><b data-busclock>${clock}</b><span>Lady Bay</span></div>
+      <div class="bb-tile"><img class="bb-heron" src="logos/heron.png" alt=""><b data-busclock>${clock}</b><span>Lady Bay</span></div>
       <div class="bb-rows">${body}</div>
     </div>
     <div class="bb-foot"><span>${esc(D?.stop || 'Lady Bay, Primary School')} → ${esc((D?.towards || 'City Centre').replace(/ Centre$/, ''))}</span>${src ? `<span>${src}${BUS.err && D ? ' · couldn’t refresh' : ''}</span>` : ''}</div>
