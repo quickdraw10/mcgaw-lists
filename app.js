@@ -753,9 +753,14 @@ const scheduleReload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeo
    Routing & rendering
    ============================================================ */
 // Tapped a sleep notification: start or stop the timer, then show the sleep log
+let sleepLinkLast = '';
 async function sleepDeepLink() {
   const m = location.hash.match(/^#\/sleep-(start|stop)\/([\w-]+)/);
   if (!m || !S.me || !S.data?.lists) return false;
+  // The same tap can arrive twice (app opening + message from the notification) — only act once
+  const key = m[0] + '@' + Math.floor(Date.now() / 60000);
+  if (sleepLinkLast === key) { history.replaceState(null, '', '#/'); return true; }
+  sleepLinkLast = key;
   const l = getList(m[2]) || S.data.lists.find((x) => x.type === 'sleep' && x.owner === S.me);
   history.replaceState(null, '', l ? `#/list/${l.id}` : '#/');
   if (!l) return true;
@@ -2386,7 +2391,15 @@ function sleepActive(l) { return sleepEntries(l).find((i) => !i.data.end) || nul
 const sleepMins = (i) => (i.data.end ? (new Date(i.data.end) - new Date(i.data.start)) / 60000 : 0);
 function sleepNights(l) {
   const m = new Map();
-  for (const e of sleepEntries(l)) { if (!e.data.end) continue; const k = nightOf(e.data.start); m.set(k, (m.get(k) || 0) + sleepMins(e)); }
+  const byNight = new Map();
+  for (const e of sleepEntries(l)) { if (!e.data.end) continue; const k = nightOf(e.data.start); (byNight.get(k) || byNight.set(k, []).get(k)).push([+new Date(e.data.start), +new Date(e.data.end)]); }
+  // Overlapping entries (e.g. the same night saved twice) only count once
+  for (const [k, iv] of byNight) {
+    iv.sort((a, b) => a[0] - b[0]);
+    let total = 0, [cs, ce] = iv[0];
+    for (const [a, b] of iv.slice(1)) { if (a <= ce) ce = Math.max(ce, b); else { total += ce - cs; [cs, ce] = [a, b]; } }
+    m.set(k, (total + ce - cs) / 60000);
+  }
   return m; // night date → minutes
 }
 function sleepAvg(nights, days) {
@@ -2415,7 +2428,19 @@ function sleepHero(l, compact = false) {
   if (a) return `<div class="sl-hero on ${compact ? 'compact' : ''}"><div><div class="sl-k">Asleep since ${hm(new Date(a.data.start))}</div><div class="sl-big" data-sleeptick="${esc(a.data.start)}">${dur((Date.now() - new Date(a.data.start)) / 60000)}</div></div><button class="btn sl-btn" data-a="sleepStop" data-id="${l.id}">☀️ I’m awake</button></div>`;
   return `<div class="sl-hero ${compact ? 'compact' : ''}"><div><div class="sl-k">${last ? (last[0] === ymd(addDays(new Date(), -1)) ? 'Last night' : `${fmtDay(parseYmd(last[0]))} night`) : 'No sleep logged yet'}</div><div class="sl-big">${last ? dur(last[1]) : '—'}</div></div><button class="btn sl-btn" data-a="sleepStart" data-id="${l.id}">🌙 Going to sleep</button></div>`;
 }
+// Remove entries that are copies of another (same start and end within 2 minutes) — keeps the first one saved
+let sleepTidying = false;
+async function sleepTidy(l) {
+  if (sleepTidying || l.owner !== S.me) return;
+  const es = sleepEntries(l).filter((e) => e.data.end).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const near = (x, y) => Math.abs(new Date(x) - new Date(y)) < 120000;
+  const dupes = es.filter((e, i) => es.slice(0, i).some((k) => near(k.data.start, e.data.start) && near(k.data.end, e.data.end)));
+  if (!dupes.length) return;
+  sleepTidying = true;
+  try { for (const d of dupes) await del('items', { id: d.id }); } finally { sleepTidying = false; }
+}
 function sleepView(l) {
+  setTimeout(() => sleepTidy(l), 0);
   const range = +ui('slr-' + l.id, 14);
   const nights = sleepNights(l);
   const entries = sleepEntries(l);
@@ -6079,6 +6104,21 @@ async function saveWatchDraft(s) {
   await ins('items', it);
   return it.id;
 }
+async function sleepStopNow(l) {
+  const a = sleepActive(l);
+  if (!a) return;
+  const now = new Date();
+  const mins = (now - new Date(a.data.start)) / 60000;
+  if (mins > 16 * 60) { // probably forgot to stop it
+    openSheet({ kind: 'sleep', id: a.id, listId: l.id, draft: { start: toLocalInput(new Date(a.data.start)), end: toLocalInput(now), notes: a.notes || '' } });
+    return toast('That’s a long one — check the times');
+  }
+  if (mins < 2) { await del('items', { id: a.id }); return toast('Cancelled'); }
+  await upd('items', { id: a.id }, { data: { ...a.data, end: now.toISOString() }, done: true, done_at: now.toISOString(), done_by: S.me });
+  // Any other timer left running (a double tap at bedtime) is a copy — remove it
+  for (const x of sleepEntries(l).filter((i) => !i.data.end && i.id !== a.id)) await del('items', { id: x.id });
+  toast(`Morning! ${dur(mins)} asleep`);
+}
 async function addSleep(l, start, end, notes) {
   const it = newItem(l, 'Sleep', { data: { start, end: end || null }, done: !!end, done_at: end || null, done_by: end ? S.me : null, notes: notes || null });
   await ins('items', it);
@@ -6219,23 +6259,18 @@ Object.assign(A, {
   sleepNudge: async (el) => { const l = getList(el.dataset.id); await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), nudge: (l.settings || {}).nudge === false } }); render(); },
   sleepStart: async (el) => {
     const l = getList(el.dataset.id);
-    if (sleepActive(l)) return;
-    if (navigator.vibrate) navigator.vibrate(8);
-    await addSleep(l, new Date().toISOString(), null);
-    toast('Sleep well 🌙');
+    if (S.sleepBusy || sleepActive(l)) return;
+    S.sleepBusy = true;
+    try {
+      if (navigator.vibrate) navigator.vibrate(8);
+      await addSleep(l, new Date().toISOString(), null);
+      toast('Sleep well 🌙');
+    } finally { setTimeout(() => { S.sleepBusy = false; }, 1500); }
   },
   sleepStop: async (el) => {
-    const l = getList(el.dataset.id), a = sleepActive(l);
-    if (!a) return;
-    const now = new Date();
-    const mins = (now - new Date(a.data.start)) / 60000;
-    if (mins > 16 * 60) { // probably forgot to stop it
-      openSheet({ kind: 'sleep', id: a.id, listId: l.id, draft: { start: toLocalInput(new Date(a.data.start)), end: toLocalInput(now), notes: a.notes || '' } });
-      return toast('That’s a long one — check the times');
-    }
-    if (mins < 2) { await del('items', { id: a.id }); return toast('Cancelled'); }
-    await upd('items', { id: a.id }, { data: { ...a.data, end: now.toISOString() }, done: true, done_at: now.toISOString(), done_by: S.me });
-    toast(`Morning! ${dur(mins)} asleep`);
+    if (S.sleepBusy) return;
+    S.sleepBusy = true;
+    try { await sleepStopNow(getList(el.dataset.id)); } finally { setTimeout(() => { S.sleepBusy = false; }, 1500); }
   },
   sleepAdd: (el) => {
     const y = addDays(new Date(), -1);
