@@ -171,46 +171,52 @@ async function bodsJson(path: string) {
   return r.json();
 }
 
-// Download NCT's timetable dataset and keep only Green 11 / 11C, one file at a time (keeps memory low)
-async function buildSchedule(): Promise<Schedule> {
+// NCT's published timetables that include Green 11 / 11C (BODS lists the lines in each dataset)
+async function datasetsFor(): Promise<Any[]> {
   const list = await bodsJson(`/dataset/?noc=${CFG.noc}&status=published&limit=25`);
-  const datasets = arr(list.results).filter((d: Any) => d.url);
-  if (!datasets.length) throw new Error("No NCT timetable found on Bus Open Data");
+  const all = arr(list.results).filter((d: Any) => d.url);
+  if (!all.length) throw new Error("No NCT timetable found on Bus Open Data");
+  const ours = all.filter((d: Any) => arr(d.lines).some((l: Any) => CFG.lines.includes(String(l))));
+  return ours.length ? ours : all;
+}
+const stampOf = (ds: Any[]) => ds.map((d: Any) => `${d.id}:${d.modified ?? d.created ?? ""}`).sort().join("|");
+
+// Download the timetable(s) and keep only Green 11 / 11C — one dataset at a time, and only the
+// files named after line 11, so it stays well inside the function's memory and CPU limits
+async function buildSchedule(datasets: Any[]): Promise<Schedule> {
   const sched: Schedule = { journeys: [], patterns: {}, stops: {} };
   const want = new RegExp(`<LineName>\\s*(${CFG.lines.join("|")})\\s*</LineName>`);
-  // Download each timetable once
-  const bufs: Uint8Array[] = [];
+  const byName = new RegExp(`(^|[^0-9A-Za-z])(${CFG.lines.join("|")})([^0-9A-Za-z]|$)`, "i");
+  const scan = (buf: Uint8Array, nameOk: (n: string) => boolean) => {
+    if (buf[0] !== 0x50) { const t = new TextDecoder().decode(buf); if (want.test(t)) parseTxc(t, CFG.stop, CFG.lines, sched); return; }
+    const uz = new Unzip();
+    uz.register(UnzipInflate);
+    uz.onfile = (f) => {
+      if (!/\.xml$/i.test(f.name) || !nameOk(f.name.split("/").pop() || f.name)) return;
+      const chunks: Uint8Array[] = [];
+      f.ondata = (err, chunk, final) => {
+        if (err) return;
+        chunks.push(chunk);
+        if (final) {
+          const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+          let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+          const t = new TextDecoder().decode(all);
+          if (want.test(t) && t.includes(CFG.stop)) parseTxc(t, CFG.stop, CFG.lines, sched);
+        }
+      };
+      f.start();
+    };
+    uz.push(buf, true); // UnzipInflate works synchronously, so every file has been read by now
+  };
   for (const d of datasets) {
     const r = await fetcher(d.url);
-    if (r.ok) bufs.push(new Uint8Array(await r.arrayBuffer()));
+    if (!r.ok) continue;
+    const before = sched.journeys.length;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    scan(buf, (n) => byName.test(n));
+    // Files not named by line? Only then read the rest — and only in a dataset that says it has line 11
+    if (sched.journeys.length === before && arr(d.lines).some((l: Any) => CFG.lines.includes(String(l)))) scan(buf, (n) => !byName.test(n));
   }
-  // Only unzip files whose name looks like line 11 first (saves a lot of time); if that finds nothing, read them all
-  const byName = new RegExp(`(^|[^0-9A-Za-z])(${CFG.lines.join("|")})([^0-9A-Za-z]|$)`, "i");
-  const scan = (nameOk: (n: string) => boolean) => {
-    for (const buf of bufs) {
-      if (buf[0] !== 0x50) { const t = new TextDecoder().decode(buf); if (want.test(t)) parseTxc(t, CFG.stop, CFG.lines, sched); continue; }
-      const uz = new Unzip();
-      uz.register(UnzipInflate);
-      uz.onfile = (f) => {
-        if (!/\.xml$/i.test(f.name) || !nameOk(f.name.split("/").pop() || f.name)) return;
-        const chunks: Uint8Array[] = [];
-        f.ondata = (err, chunk, final) => {
-          if (err) return;
-          chunks.push(chunk);
-          if (final) {
-            const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-            let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
-            const t = new TextDecoder().decode(all);
-            if (want.test(t) && t.includes(CFG.stop)) parseTxc(t, CFG.stop, CFG.lines, sched);
-          }
-        };
-        f.start();
-      };
-      uz.push(buf, true); // UnzipInflate works synchronously, so every file has been read by now
-    }
-  };
-  scan((n) => byName.test(n));
-  if (!sched.journeys.length) scan((n) => !byName.test(n));
   if (!sched.journeys.length) throw new Error("Couldn’t find Green 11 times for this stop in NCT’s timetable");
   await addStopLocations(sched);
   return sched;
@@ -232,22 +238,47 @@ async function addStopLocations(s: Schedule) {
   } catch { /* stop locations are only used to fine-tune live estimates */ }
 }
 
-/* ---------- cache (one row per day) ---------- */
-const memo: { sched?: { key: string; s: Schedule }; live?: { at: number; v: Any[] } } = {};
-async function schedule(today: string): Promise<Schedule> {
-  if (memo.sched?.key === today) return memo.sched.s;
+/* ---------- cache ----------
+   The timetable is kept in bus_cache and only rebuilt when NCT publish a new one. The board never
+   waits for a rebuild: it uses the saved copy and checks for a new timetable in the background
+   (at most every 12 hours, and not again for 2 hours if a check fails). */
+const memo: { sched?: { at: number; s: Schedule }; live?: { at: number; v: Any[] } } = {};
+const H = 3600e3;
+async function saveCache(data: Any) {
+  await getDb().from("bus_cache").upsert({ key: "schedule", data, updated_at: new Date().toISOString() });
+}
+const later = (p: Promise<unknown>) => {
+  const q = p.catch((e) => console.error("timetable refresh", e));
+  // deno-lint-ignore no-explicit-any
+  (globalThis as any).EdgeRuntime?.waitUntil?.(q);
+};
+async function refresh(cached: Any) {
+  const ds = await datasetsFor();
+  const stamp = stampOf(ds);
+  if (cached?.s && cached.stamp === stamp) { await saveCache({ ...cached, checkedAt: new Date().toISOString(), tryingAt: null }); return cached.s as Schedule; }
+  const s = await buildSchedule(ds);
+  await saveCache({ stop: CFG.stop, s, stamp, checkedAt: new Date().toISOString(), tryingAt: null });
+  return s;
+}
+async function schedule(): Promise<Schedule> {
+  if (memo.sched && Date.now() - memo.sched.at < H) return memo.sched.s;
   const { data } = await getDb().from("bus_cache").select("*").eq("key", "schedule");
   const row = data?.[0];
-  if (row && row.data?.day === today && row.data?.stop === CFG.stop) { memo.sched = { key: today, s: row.data.s }; return row.data.s; }
-  try {
-    const s = await buildSchedule();
-    await getDb().from("bus_cache").upsert({ key: "schedule", data: { day: today, stop: CFG.stop, s }, updated_at: new Date().toISOString() });
-    memo.sched = { key: today, s };
-    return s;
-  } catch (e) {
-    if (row?.data?.s) { memo.sched = { key: today, s: row.data.s }; return row.data.s; } // yesterday's copy beats nothing
-    throw e;
+  const cached = row?.data?.stop === CFG.stop && row.data.s?.journeys?.length ? row.data : null;
+  if (cached) {
+    memo.sched = { at: Date.now(), s: cached.s };
+    const checked = Date.parse(cached.checkedAt || row.updated_at || 0);
+    const trying = Date.parse(cached.tryingAt || 0);
+    if (Date.now() - checked > 12 * H && !(Date.now() - trying < 2 * H)) {
+      await saveCache({ ...cached, tryingAt: new Date().toISOString() });
+      later(refresh(cached));
+    }
+    return cached.s;
   }
+  // First run: nothing saved yet, so build it now
+  const s = await refresh(null);
+  memo.sched = { at: Date.now(), s };
+  return s;
 }
 
 /* ---------- live positions (SIRI-VM) ---------- */
@@ -338,7 +369,7 @@ async function handle(req: Request) {
   if (!env("BODS_API_KEY")) return json({ error: "Add your Bus Open Data key (BODS_API_KEY) in Supabase" }, 400);
   try {
     const now = new Date();
-    const s = await schedule(londonParts(now).ymd);
+    const s = await schedule();
     let vehicles: Any[] = [], liveOk = true;
     try { vehicles = await live(); } catch (e) { liveOk = false; console.warn("live", (e as Error).message); }
     return json({ stop: CFG.stopName, towards: CFG.towards, updated: now.toISOString(), live: liveOk, departures: board(s, vehicles, now) });
