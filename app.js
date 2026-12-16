@@ -1000,6 +1000,7 @@ function homeView() {
     if (id === 'budget') { flush(); if (!hidden && canBudget()) out += budgetTile(); continue; }
     if (id === 'countdowns') { flush(); if (!hidden) out += homeCountdowns(); continue; }
     if (id === 'bus') { flush(); if (!hidden) out += busBoard(); continue; }
+    if (id === 'bins') { flush(); if (!hidden) out += binLine(); continue; }
     if (!TYPES[id] || !S.data.lists.length) continue;
     if (hidden && S.filter !== id) continue;
     if (!chipsDone) { flush(); out += chips; chipsDone = true; }
@@ -1253,12 +1254,46 @@ function todayEditSheet() {
     <div class="group" data-reorder="today">${rows}</div>`;
 }
 
+/* ---------- Bins: Rushcliffe collections for the house (normal day Thursday) ----------
+   From Rushcliffe's Find My Bin Day (Dec 2026): blue and grey alternate fortnightly, glass every six weeks
+   with the grey bin, garden waste fortnightly from January. supabase/bins.sql sends the evening-before reminder. */
+const BINS = [
+  { k: 'blue', n: 'Blue', d: 'recycling', c: '#1C7ED6', from: '2026-12-17', every: 14 },
+  { k: 'grey', n: 'Grey', d: 'general waste', c: '#868E96', from: '2026-12-24', every: 14 },
+  { k: 'glass', n: 'Glass', d: 'purple lid', c: '#9C36B5', from: '2026-12-24', every: 42 },
+  { k: 'garden', n: 'Garden', d: 'green bin', c: '#2F9E44', from: '2027-01-14', every: 14 },
+];
+const binsOn = (day) => BINS.filter((b) => { const n = Math.round((parseYmd(day) - parseYmd(b.from)) / 864e5); return n >= 0 && n % b.every === 0; });
+// The next collection days from a date (after 9am on collection day, today's is done)
+function binDays(count = 1) {
+  const now = new Date(), out = [];
+  let d = now.getHours() >= 9 ? addDays(now, 1) : now;
+  for (let i = 0; i < 400 && out.length < count; i++, d = addDays(d, 1)) { const s = ymd(d), bs = binsOn(s); if (bs.length) out.push({ day: s, bins: bs }); }
+  return out;
+}
+function binLine() {
+  const n = binDays(1)[0];
+  if (!n) return '';
+  const tmr = n.day === ymd(addDays(new Date(), 1));
+  return `<button class="bin-line ${tmr ? 'soon' : ''}" data-a="binsOpen" aria-label="Bin collections">
+    <span class="bin-dots">${n.bins.map((b) => `<i style="--c:${b.c}"></i>`).join('')}</span>
+    <span class="bin-txt"><b>Next bins: ${n.bins.map((b) => `${b.n} <span>(${b.d})</span>`).join(' + ')}</b><span>${n.day === today() ? 'Today · ' : tmr ? 'Tomorrow · ' : ''}${parseYmd(n.day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${tmr ? ' · put out tonight' : ''}</span></span>
+    <span class="bin-chev">${icon('chevR', 16, 2.4)}</span></button>`;
+}
+function binsSheet() {
+  let html = head('Bin collections', '<span></span>') + '<p class="hint" style="margin-top:0">77 Trent Boulevard · normally Thursdays. Everyone gets a reminder at 6pm the evening before.</p>';
+  html += `<div class="group">${binDays(10).map((n) => `<div class="field"><label style="display:flex;align-items:center;gap:10px"><span class="bin-dots">${n.bins.map((b) => `<i style="--c:${b.c}"></i>`).join('')}</span>${fmtDay(parseYmd(n.day))}</label><span class="muted">${n.bins.map((b) => b.n).join(' + ')}</span></div>`).join('')}</div>`;
+  html += '<p class="hint">Garden waste is only collected if you’re in the Garden Waste Scheme. Dates move around bank holidays — Rushcliffe’s <a href="https://rushcliffe.gov.uk/bincollections" target="_blank" rel="noopener">Find My Bin Day</a> has the official ones.</p>';
+  return html;
+}
+
 /* ---------- Home layout (saved on this iPhone) ---------- */
 function homeBlocks() {
   return [
     { id: 'tiles', name: 'Quick view', desc: 'My tasks, dinner, shopping, notices', ic: 'house', c: '#0A84FF' },
     { id: 'budget', name: 'Budget', desc: 'Only you and Louise see this', ic: 'brief', c: '#248A3D', show: canBudget() },
     { id: 'countdowns', name: 'Countdowns', ic: 'cal', c: '#5E5CE6', show: !missing('countdowns') },
+    { id: 'bins', name: 'Next bins', desc: 'Which bin and when', ic: 'cal', c: '#1C7ED6' },
     { id: 'bus', name: 'Bus times', desc: 'Green 11 from Lady Bay into town, live', ic: 'bus', c: '#00A651', show: !BUS.missing },
     ...TYPE_ORDER.map((t) => ({ id: t, name: TYPES[t].name, desc: `${S.data.lists.filter((l) => l.type === t).length} list${S.data.lists.filter((l) => l.type === t).length === 1 ? '' : 's'}`, ic: TYPES[t].icon, c: TYPES[t].colour })),
   ];
@@ -1269,7 +1304,7 @@ function homeLayout() {
   o = o || {};
   const ids = homeBlocks().map((b) => b.id);
   const order = (o.order || []).filter((id) => ids.includes(id));
-  ids.forEach((id) => { if (!order.includes(id)) order.splice(id === 'tiles' ? 0 : order.length, 0, id); });
+  ids.forEach((id) => { if (!order.includes(id)) order.splice(id === 'tiles' ? 0 : id === 'bins' ? order.indexOf('tiles') + 1 : order.length, 0, id); });
   return { order, hidden: (o.hidden || []).filter((id) => ids.includes(id)) };
 }
 function saveHomeLayout(lay) { setPref('home', JSON.stringify(lay)); render(); renderSheets(true); }
@@ -2803,6 +2838,7 @@ function sheetHtml(s) {
     case 'watch': return watchSheet(s);
     case 'date': return dateSheet(s);
     case 'diaryHow': return diaryHowSheet(s);
+    case 'bins': return binsSheet();
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
     case 'remindSet': { const l = getList(s.listId), cur = myLead(l) > 0; return head('My reminders', '<span></span>') + `<p class="hint" style="margin-top:0">Reminders come 30 minutes before a programme or match starts, and again when it starts. Switch them on for each one with the 🔔 on it — or for everything you’re watching here. Just for you; everyone picks their own.</p>
@@ -3854,8 +3890,10 @@ const A = {
     if (n.list_id && getList(n.list_id)) {
       go('#/list/' + n.list_id);
       if (n.item_id && getItem(n.item_id)) setTimeout(() => openSheet({ kind: 'item', id: n.item_id }), 50);
-    } else toast('That list isn’t available any more');
+    } else if (n.kind === 'bins') { go('#/'); setTimeout(() => openSheet({ kind: 'bins' }), 50); }
+    else toast('That list isn’t available any more');
   },
+  binsOpen: () => openSheet({ kind: 'bins' }),
   readAll: async () => {
     const unread = S.data.notifications.filter((n) => !n.read);
     unread.forEach((n) => { n.read = true; });

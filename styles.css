@@ -1207,3 +1207,15 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .dcal-d.sel { background: var(--fill2); }
 .dcal-d i { display: flex; gap: 2px; height: 6px; margin-top: 3px; }
 .dcal-d i b { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+
+/* Next bins line (home) */
+.bin-line { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--card); color: var(--label); font: inherit; text-align: left; box-shadow: var(--shadow, none); }
+.bin-line.soon { box-shadow: inset 0 0 0 2px #1C7ED6; }
+.bin-dots { display: inline-flex; flex: none; }
+.bin-dots i { width: 22px; height: 22px; border-radius: 50%; background: var(--c); border: 2px solid var(--card); margin-left: -6px; }
+.bin-dots i:first-child { margin-left: 0; }
+.bin-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bin-txt b { font-size: 16px; font-weight: 600; }
+.bin-txt b span { font-weight: 400; color: var(--label2); }
+.bin-txt > span { font-size: 14px; color: var(--label2); }
+.bin-chev { color: var(--label3, #c4c4c6); flex: none; }
