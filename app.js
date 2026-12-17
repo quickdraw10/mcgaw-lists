@@ -1277,20 +1277,20 @@ const binsOn = (day) => {
     return (!last || day > last) && n >= 0 && n % r.every === 0;
   });
 };
-// The next collection days from a date (after 9am on collection day, today's is done)
+// The next collection days. On collection day, today's bins stay showing until midday
 function binDays(count = 1) {
   const now = new Date(), out = [];
-  let d = now.getHours() >= 9 ? addDays(now, 1) : now;
+  let d = now.getHours() >= 12 ? addDays(now, 1) : now;
   for (let i = 0; i < 400 && out.length < count; i++, d = addDays(d, 1)) { const s = ymd(d), bs = binsOn(s); if (bs.length) out.push({ day: s, bins: bs }); }
   return out;
 }
 function binLine() {
   const n = binDays(1)[0];
   if (!n) return '';
-  const tmr = n.day === ymd(addDays(new Date(), 1));
-  return `<button class="bin-line ${tmr ? 'soon' : ''}" data-a="binsOpen" aria-label="Bin collections">
+  const tmr = n.day === ymd(addDays(new Date(), 1)), tdy = n.day === today();
+  return `<button class="bin-line ${tmr || tdy ? 'soon' : ''}" data-a="binsOpen" aria-label="Bin collections">
     <span class="bin-dots">${n.bins.map((b) => `<i style="--c:${b.c}"></i>`).join('')}</span>
-    <span class="bin-txt"><b>Next bins: ${n.bins.map((b) => `${b.n} <span>(${b.d})</span>`).join(' + ')}</b><span>${n.day === today() ? 'Today · ' : tmr ? 'Tomorrow · ' : ''}${parseYmd(n.day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${tmr ? ' · put out tonight' : ''}</span></span>
+    <span class="bin-txt"><b>${tdy ? 'Bins today' : 'Next bins'}: ${n.bins.map((b) => `${b.n} <span>(${b.d})</span>`).join(' + ')}</b><span>${n.day === today() ? 'Today · ' : tmr ? 'Tomorrow · ' : ''}${parseYmd(n.day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${tmr ? ' · put out tonight' : tdy ? ' · being collected today' : ''}</span></span>
     <span class="bin-chev">${icon('chevR', 16, 2.4)}</span></button>`;
 }
 function binsSheet() {
