@@ -205,5 +205,5 @@ Each person picks how they keep their diary ("My diary"): Outlook or iPhone Cale
 Setup: Supabase → SQL editor → run `supabase/dates.sql`. Then Edge Functions → new function named `dates` with `supabase/functions/dates/index.ts`, and turn **Verify JWT off** (calendar apps fetch it without signing in; each person's link has a long private key). Then in the app: New list → Family dates.
 
 ## Bins
-Home shows the next bin collection (which bins, weekday and date); tap it for the next ten. Schedule from Rushcliffe's Find My Bin Day for the house (Thursdays: blue/grey alternate fortnightly, glass six-weekly with grey, garden fortnightly from January) — kept in `BINS` in app.js and `bins_on()` in `supabase/bins.sql`.
-Setup: Supabase → SQL editor → run `supabase/bins.sql`. Everyone gets a notification at 6pm the evening before.
+Home shows the next bin collection (which bins, weekday and date); tap it for the next ten. The dates come from Rushcliffe's Find My Bin Day for the house: the `bins` function reads it on the 1st of each month into the `bin_schedule` table and notifies Mike if anything changed (or if the check failed). Everyone gets a notification at 3pm the day before a collection.
+Setup: Edge Functions → new function `bins` with `supabase/functions/bins/index.ts`, **Verify JWT off**. Then Supabase → SQL editor → run `supabase/bins.sql`.

@@ -267,7 +267,7 @@ const sortItems = (a, b) => a.position - b.position;
    ============================================================ */
 const TABLES = ['members', 'lists', 'list_access', 'items', 'meal_slots', 'meal_presence', 'notifications'];
 // Added in the November update — the app keeps working if they're not set up yet
-const OPTIONAL = ['deleted_items', 'gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions', 'budget_refs'];
+const OPTIONAL = ['bin_schedule', 'deleted_items', 'gift_status', 'countdowns', 'budget_accounts', 'budget_pots', 'budget_entries', 'budget_recurring', 'budget_transactions', 'budget_refs'];
 
 class SupaStore {
   constructor() {
@@ -1256,14 +1256,27 @@ function todayEditSheet() {
 
 /* ---------- Bins: Rushcliffe collections for the house (normal day Thursday) ----------
    From Rushcliffe's Find My Bin Day (Dec 2026): blue and grey alternate fortnightly, glass every six weeks
-   with the grey bin, garden waste fortnightly from January. supabase/bins.sql sends the evening-before reminder. */
+   with the grey bin, garden waste fortnightly from January. Used until the bin_schedule table (kept up to date
+   monthly by the "bins" function) is set up. supabase/bins.sql sends the 3pm reminder the day before. */
 const BINS = [
   { k: 'blue', n: 'Blue', d: 'recycling', c: '#1C7ED6', from: '2026-12-17', every: 14 },
   { k: 'grey', n: 'Grey', d: 'general waste', c: '#868E96', from: '2026-12-24', every: 14 },
   { k: 'glass', n: 'Glass', d: 'purple lid', c: '#9C36B5', from: '2026-12-24', every: 42 },
   { k: 'garden', n: 'Garden', d: 'green bin', c: '#2F9E44', from: '2027-01-14', every: 14 },
 ];
-const binsOn = (day) => BINS.filter((b) => { const n = Math.round((parseYmd(day) - parseYmd(b.from)) / 864e5); return n >= 0 && n % b.every === 0; });
+// The council's dates (bin_schedule, refreshed monthly by the "bins" function) win; the pattern fills in after them
+const binRows = () => (S.data?.bin_schedule || []).filter((r) => r.bin !== '_status');
+const binsOn = (day) => {
+  const rows = binRows();
+  return BINS.filter((b) => {
+    const r = rows.length ? rows.find((x) => x.bin === b.k) : { next_dates: [], anchor: b.from, every: b.every };
+    if (!r) return false;
+    const nd = (r.next_dates || []).map(String);
+    if (nd.includes(day)) return true;
+    const last = [...nd].sort().pop(), n = Math.round((parseYmd(day) - parseYmd(String(r.anchor))) / 864e5);
+    return (!last || day > last) && n >= 0 && n % r.every === 0;
+  });
+};
 // The next collection days from a date (after 9am on collection day, today's is done)
 function binDays(count = 1) {
   const now = new Date(), out = [];
@@ -1281,9 +1294,10 @@ function binLine() {
     <span class="bin-chev">${icon('chevR', 16, 2.4)}</span></button>`;
 }
 function binsSheet() {
-  let html = head('Bin collections', '<span></span>') + '<p class="hint" style="margin-top:0">77 Trent Boulevard · normally Thursdays. Everyone gets a reminder at 6pm the evening before.</p>';
+  const st = (S.data?.bin_schedule || []).find((r) => r.bin === '_status'), day = binRows()[0]?.day || 'Thursday';
+  let html = head('Bin collections', '<span></span>') + `<p class="hint" style="margin-top:0">77 Trent Boulevard · normally ${esc(day)}s. Everyone gets a reminder at 3pm the day before.</p>`;
   html += `<div class="group">${binDays(10).map((n) => `<div class="field"><label style="display:flex;align-items:center;gap:10px"><span class="bin-dots">${n.bins.map((b) => `<i style="--c:${b.c}"></i>`).join('')}</span>${fmtDay(parseYmd(n.day))}</label><span class="muted">${n.bins.map((b) => b.n).join(' + ')}</span></div>`).join('')}</div>`;
-  html += '<p class="hint">Garden waste is only collected if you’re in the Garden Waste Scheme. Dates move around bank holidays — Rushcliffe’s <a href="https://rushcliffe.gov.uk/bincollections" target="_blank" rel="noopener">Find My Bin Day</a> has the official ones.</p>';
+  html += `<p class="hint">${st ? (st.label === 'ok' ? `Checked with Rushcliffe ${timeAgo(st.checked_at)} — ` : `Last check with Rushcliffe didn’t work (${esc(st.label.replace(/^error: /, ''))}) — `) : ''}${st ? 'the' : 'The'} app checks <a href="https://rushcliffe.gov.uk/bincollections" target="_blank" rel="noopener">Find My Bin Day</a> on the 1st of each month and lets Mike know if anything changes. Garden waste is only collected if you’re in the Garden Waste Scheme.</p>`;
   return html;
 }
 
