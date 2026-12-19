@@ -489,6 +489,13 @@ class DemoStore {
     if (action === 'search') return { results: [{ id: 1, type: 'movie', title: p.q.replace(/^./, (c) => c.toUpperCase()), year: '2026', poster: null, overview: 'A demo result — in the real app this comes from TMDB.' }, { id: 2, type: 'tv', title: p.q + ' (the series)', year: '2025', poster: null, overview: 'Another demo result.' }] };
     if (action === 'details') return { id: p.id, type: p.type, kind: p.type === 'tv' ? 'series' : 'film', title: p.type === 'tv' ? 'Demo series' : 'Demo film', year: '2026', poster: null, overview: 'In the real app the summary, UK age rating and where to watch come from TMDB.', rating: p.type === 'tv' ? '15' : '12A', where: [{ name: 'Netflix', how: 'stream' }, { name: 'Amazon Prime Video', how: 'rent' }], link: null };
     if (action === 'providers') return { logos: {} };
+    if (action === 'reads') {
+      const T = p.q.replace(/^./, (c) => c.toUpperCase());
+      if (p.type === 'book') return { results: [{ id: 'OL1W', type: 'book', title: T, by: 'A. Author', year: '2019', poster: null, pages: 320, link: null, overview: '' }, { id: 'OL2W', type: 'book', title: T + ': the sequel', by: 'A. Author', year: '2021', poster: null, pages: 288, link: null, overview: '' }] };
+      if (p.type === 'audio') return { results: [{ id: '1', type: 'audio', title: T, by: 'A. Author', year: '2020', poster: null, overview: 'A demo audiobook — in the real app this comes from Apple Books (UK).', genre: 'Mysteries', price: '£19.99', link: null }] };
+      return { results: [{ id: '2', type: 'podcast', title: T, by: 'Goalhanger', year: '2026', poster: null, overview: '', genre: 'Sport', episodes: 412, explicit: true, link: null }] };
+    }
+    if (action === 'book') return { overview: 'In the real app the book’s description comes from Open Library.' };
     if (action === 'fixtures') return { events: [
       { title: 'Hull City v Derby County', date: dd(3), time: '15:00', channels: ['Sky Sports+'], highlights: ['Sky Sports YouTube'], note: 'Championship', tbc: false },
       { title: 'Middlesbrough v Hull City', date: dd(7), time: '19:45', channels: ['Sky Sports Football', 'Sky Sports+'], highlights: [], note: 'Championship', tbc: false },
@@ -1903,7 +1910,12 @@ const TV_FAMILIES = [
   { n: 'In cinemas', g: 'Out' },
 ];
 const DEFAULT_HAVE = ['BBC', 'ITV', 'Channel 4', 'Channel 5', 'YouTube', 'Sky Sports', 'In cinemas'];
-const KIND = { film: { n: 'Film', e: '🎬' }, series: { n: 'Series', e: '📺' }, sport: { n: 'Sport', e: '🏆' }, event: { n: 'Event', e: '🎟️' } };
+const KIND = { film: { n: 'Film', e: '🎬' }, series: { n: 'Series', e: '📺' }, sport: { n: 'Sport', e: '🏆' }, event: { n: 'Event', e: '🎟️' }, book: { n: 'Book', e: '📖' }, audio: { n: 'Audiobook', e: '🎧' }, podcast: { n: 'Podcast', e: '🎙️' } };
+// Reads & listens live on the watchlist too: books (Open Library), audiobooks and podcasts (Apple, UK store)
+const READS = ['book', 'audio', 'podcast'];
+const isRead = (k) => READS.includes(k);
+const READ_SVCS = { book: ['Kindle', 'Apple Books', 'Library', 'Paperback', 'Hardback'], audio: ['Audible', 'Apple Books', 'Spotify', 'BorrowBox', 'Libby'], podcast: ['Apple Podcasts', 'Spotify', 'BBC Sounds', 'YouTube', 'Global Player'] };
+const READ_PH = { book: 'Search books — title or author…', audio: 'Search audiobooks…', podcast: 'Search podcasts…' };
 const REMIND_OPTS = [[0, 'Off'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [1440, '1 day']];
 const remindLabel = (m) => (REMIND_OPTS.find(([v]) => v === m)?.[1] || `${m} min`);
 // Reminders are off unless switched on for a programme (or for everything, in My reminders)
@@ -1992,14 +2004,16 @@ function watchRow(it, l) {
   const k = KIND[d.kind] || KIND.film;
   const live = (d.where || []).filter((w) => !['rent', 'buy'].includes(w.how));
   const rent = (d.where || []).filter((w) => ['rent', 'buy'].includes(w.how));
-  const meta = [ratingBadge(d.rating), `<span>${k.n}${d.year ? ' · ' + esc(d.year) : ''}${d.comp ? ' · ' + esc(d.comp) : ''}</span>`];
+  const meta = isRead(d.kind)
+    ? [`<span>${k.n}${d.by ? ' · ' + esc(d.by) : ''}${d.year && d.kind !== 'podcast' ? ' · ' + esc(d.year) : ''}</span>`, d.explicit ? '<span class="pill">Explicit</span>' : '']
+    : [ratingBadge(d.rating), `<span>${k.n}${d.year ? ' · ' + esc(d.year) : ''}${d.comp ? ' · ' + esc(d.comp) : ''}</span>`];
   if (it.due) meta.push(`<span class="pill ${it.due === today() ? 'orange' : ''}">${watchWhen(it)}</span>`);
   const cd = d.cd && (S.data.countdowns || []).find((c) => c.id === d.cd);
   if (cd) meta.push(`<button class="pill purple" data-a="editCd" data-id="${cd.id}">⏱ ${esc(cdShort(cd))}</button>`);
   if (d.kind === 'sport' && !live.length) meta.push('<span class="pill">Channel TBC</span>');
   const bell = it.due && d.time && !it.done && it.due >= today() ? `<button class="w-bell ${remindOn(it, l) ? 'on' : ''}" data-a="watchBell" data-id="${it.id}" aria-label="Remind me">${remindOn(it, l) ? '🔔' : '🔕'}</button>` : '';
   const crest = !d.poster && teamCrest(it);
-  const thumb = d.poster ? `<img class="w-poster" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest ${/formula-1|wrc/.test(crest) ? 'wide' : ''}"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
+  const thumb = d.poster ? `<img class="w-poster ${['audio', 'podcast'].includes(d.kind) ? 'sq' : ''}" src="${esc(d.poster)}" alt="" loading="lazy">` : crest ? `<span class="w-poster crest ${/formula-1|wrc/.test(crest) ? 'wide' : ''}"><img src="${crest}" alt="" loading="lazy"></span>` : `<span class="w-poster ph ${['audio', 'podcast'].includes(d.kind) ? 'sq' : ''}" style="--c:${listColour(l)}">${d.emoji || k.e}</span>`;
   return `<div class="row item wrow ${it.done ? 'done' : ''}" data-iid="${it.id}">
     <button class="check ${it.done ? 'on' : ''}" style="--c:${listColour(l)}" data-a="toggle" data-id="${it.id}" aria-label="Watched"></button>
     <div class="row-main w-main" data-a="openWatch" data-id="${it.id}">${thumb}
@@ -2023,20 +2037,23 @@ function watchView(l) {
   const kf = ui('wk-' + l.id, 'all'), pf = ui('wp-' + l.id, 'all');
   const t = today();
   let items = itemsOf(l.id).filter((i) => !i.parent_id);
-  if (kf !== 'all') items = items.filter((i) => (kf === 'sport' ? ['sport', 'event'] : [kf]).includes(i.data?.kind || 'film'));
+  if (kf !== 'all') items = items.filter((i) => (kf === 'sport' ? ['sport', 'event'] : kf === 'reads' ? READS : [kf]).includes(i.data?.kind || 'film'));
   if (pf !== 'all') items = items.filter((i) => (i.assignees || []).includes(pf) || i.created_by === pf);
   const open = items.filter((i) => !i.done);
   const upcoming = open.filter((i) => i.due && i.due >= t).sort((a, b) => (a.due + (a.data?.time || '')).localeCompare(b.due + (b.data?.time || '')));
-  const toWatch = open.filter((i) => !i.due || (i.due < t && ['film', 'series'].includes(i.data?.kind || 'film'))).sort((a, b) => b.position - a.position);
-  const gone = open.filter((i) => i.due && i.due < t && !['film', 'series'].includes(i.data?.kind || 'film'));
+  const keeps = (k) => ['film', 'series', ...READS].includes(k || 'film'); // stay on the list after their date
+  const later = open.filter((i) => !i.due || (i.due < t && keeps(i.data?.kind))).sort((a, b) => b.position - a.position);
+  const toWatch = later.filter((i) => !isRead(i.data?.kind)), toRead = later.filter((i) => isRead(i.data?.kind));
+  const gone = open.filter((i) => i.due && i.due < t && !keeps(i.data?.kind));
   const watched = items.filter((i) => i.done).sort((a, b) => String(b.done_at || '').localeCompare(String(a.done_at || '')));
-  const kchips = [['all', 'All'], ['film', '🎬 Films'], ['series', '📺 Series'], ['sport', '🏆 Sport & events']].map(([v, n]) => `<button class="chip ${kf === v ? 'on' : ''}" data-a="setUi" data-k="wk-${l.id}" data-v="${v}">${n}</button>`).join('');
+  const kchips = [['all', 'All'], ['film', '🎬 Films'], ['series', '📺 Series'], ['sport', '🏆 Sport & events'], ['reads', '📚 Reads & listens']].map(([v, n]) => `<button class="chip ${kf === v ? 'on' : ''}" data-a="setUi" data-k="wk-${l.id}" data-v="${v}">${n}</button>`).join('');
   const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="all">Everyone’s</button>`, ...membersSorted().map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="wp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newWatch" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Film or show</button>
       <button class="btn tinted" data-a="fixtures" data-id="${l.id}" style="--c:${listColour(l)}">🏆 Add fixtures</button>
       <button class="btn secondary" data-a="ourTv" data-id="${l.id}" aria-label="Our TV">${icon('tv', 20)}</button>
-      <button class="btn secondary" data-a="remindSet" data-id="${l.id}" aria-label="My reminders">${myLead(l) ? '🔔' : '🔕'}</button></div>
+      <button class="btn secondary" data-a="remindSet" data-id="${l.id}" aria-label="My reminders">${myLead(l) ? '🔔' : '🔕'}</button>
+      <button class="btn tinted w-reads" data-a="newRead" data-id="${l.id}" style="--c:${listColour(l)}">📚 Book, audiobook or podcast</button></div>
     <div class="chips" style="margin:12px -16px 0">${kchips}</div>
     <div class="chips" style="margin:6px -16px 0">${pchips}</div>`;
   if (upcoming.length) {
@@ -2049,7 +2066,8 @@ function watchView(l) {
     html += '</div>';
   }
   if (toWatch.length) html += `<div class="section-label"><span>To watch</span><span class="muted">${toWatch.length}</span></div><div class="group">${toWatch.map((i) => watchRow(i, l)).join('')}</div>`;
-  if (!upcoming.length && !toWatch.length) html += `<div class="empty"><div class="big">${items.length ? 'All watched' : 'Nothing on the watchlist yet'}</div>Add a film or series — it fills in the age rating and where to watch it in the UK. Add fixtures for F1, football, cricket and rugby with the UK channel.</div>`;
+  if (toRead.length) html += `<div class="section-label"><span>To read & listen</span><span class="muted">${toRead.length}</span></div><div class="group">${toRead.map((i) => watchRow(i, l)).join('')}</div>`;
+  if (!upcoming.length && !toWatch.length && !toRead.length) html += `<div class="empty"><div class="big">${items.length ? 'All watched' : 'Nothing on the watchlist yet'}</div>Add a film or series — it fills in the age rating and where to watch it in the UK. Add fixtures for F1, football, cricket and rugby with the UK channel. Books, audiobooks and podcasts go here too.</div>`;
   if (gone.length) {
     const show = ui('wgone-' + l.id, false);
     html += `<button class="link-btn" data-a="toggleUi" data-k="wgone-${l.id}">${show ? 'Hide' : 'Show'} ${gone.length} past event${gone.length === 1 ? '' : 's'}</button>`;
@@ -2057,7 +2075,7 @@ function watchView(l) {
   }
   if (watched.length) {
     const show = ui('wdone-' + l.id, false);
-    html += `<button class="link-btn" data-a="toggleUi" data-k="wdone-${l.id}">${show ? 'Hide' : 'Show'} ${watched.length} watched</button>`;
+    html += `<button class="link-btn" data-a="toggleUi" data-k="wdone-${l.id}">${show ? 'Hide' : 'Show'} ${watched.length} finished</button>`;
     if (show) html += `<div class="group">${watched.map((i) => watchRow(i, l)).join('')}</div>`;
   }
   return html;
@@ -2341,10 +2359,11 @@ function diaryHowSheet(s) {
 }
 
 /* Watch sheet: add or edit a film, series, sport fixture or event */
-function blankWatch(l) { return { text: '', kind: 'film', date: '', time: '', rating: '', where: [], assignees: [S.me], notes: '', poster: null, year: '', tmdb: null, overview: '', link: null, comp: '', highlights: [] }; }
-function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '', remind: d.remind?.[S.me] ?? undefined }; }
+function blankWatch(l, kind = 'film') { return { text: '', kind, by: '', explicit: false, episodes: null, pages: null, genre: '', src: null, date: '', time: '', rating: '', where: [], assignees: [S.me], notes: '', poster: null, year: '', tmdb: null, overview: '', link: null, comp: '', highlights: [] }; }
+function watchDraftFrom(it) { const d = it.data || {}; return { text: it.text, kind: d.kind || 'film', by: d.by || '', explicit: !!d.explicit, episodes: d.episodes || null, pages: d.pages || null, genre: d.genre || '', src: d.src || null, date: it.due || '', time: d.time || '', rating: d.rating || '', where: [...(d.where || [])], assignees: [...(it.assignees || [])], notes: it.notes || '', poster: d.poster || null, year: d.year || '', tmdb: d.tmdb || null, overview: d.overview || '', link: d.link || null, comp: d.comp || '', highlights: [...(d.highlights || [])], emoji: d.emoji || '', remind: d.remind?.[S.me] ?? undefined }; }
 function watchSheet(s) {
   const l = getList(s.listId), d = s.draft;
+  if (isRead(d.kind)) return readSheet(s);
   const it = s.id ? getItem(s.id) : null;
   const canDel = it && (isAdmin(l) || it.created_by === S.me);
   const sport = ['sport', 'event'].includes(d.kind);
@@ -2358,7 +2377,7 @@ function watchSheet(s) {
     if (s.busy === 'details') html += '<p class="hint">Getting the age rating and where to watch…</p>';
   }
   if (d.poster || d.overview) html += `<div class="w-hero">${d.poster ? `<img src="${esc(d.poster)}" alt="">` : ''}<div>${d.overview ? `<p>${esc(d.overview)}</p>` : ''}${d.link ? `<a class="link-btn" href="${esc(d.link)}" target="_blank" rel="noopener" style="padding:0">More on where to watch ›</a>` : ''}</div></div>`;
-  html += `<div class="seg" style="margin-top:12px">${Object.entries(KIND).map(([k, v]) => `<button class="${d.kind === k ? 'on' : ''}" data-a="watchKind" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
+  html += `<div class="seg" style="margin-top:12px">${Object.entries(KIND).filter(([k]) => !isRead(k)).map(([k, v]) => `<button class="${d.kind === k ? 'on' : ''}" data-a="watchKind" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
     <input class="big-input" id="w-title" value="${esc(d.text)}" placeholder="${sport ? 'e.g. Hull City v Leeds' : 'Title'}" data-input="watchField" data-f="text" autocomplete="off" style="margin-top:10px">
     <div class="group" style="margin-top:10px">
       <div class="field"><label>${sport ? 'Date' : 'Date (optional)'}</label><input type="date" value="${d.date}" data-change="watchDate"></div>
@@ -2387,6 +2406,41 @@ function watchSheet(s) {
     <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
   if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteWatch">${icon('trash', 18, 2.2)} Remove from the watchlist</button>`;
   if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · watched${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
+  return html;
+}
+
+/* Reads & listens sheet: books, audiobooks, podcasts — each with its own search */
+function readSheet(s) {
+  const l = getList(s.listId), d = s.draft;
+  const it = s.id ? getItem(s.id) : null;
+  const canDel = it && (isAdmin(l) || it.created_by === S.me);
+  const k = KIND[d.kind];
+  let html = head(it ? k.n : 'Add a read or listen', it ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined,
+    `<button class="txt r" data-a="saveWatch" ${d.text.trim() ? '' : 'disabled style="opacity:.4"'}>${it ? 'Save' : 'Add'}</button>`);
+  html += `<div class="seg" style="margin-top:4px">${READS.map((r) => `<button class="${d.kind === r ? 'on' : ''}" data-a="readKind" data-v="${r}">${KIND[r].n}s</button>`).join('')}</div>`;
+  if (!it) {
+    html += `<div class="w-search" style="margin-top:10px"><input id="ws-q" class="big-input" placeholder="${READ_PH[d.kind]}" value="${esc(s.q || '')}" data-input="watchQ" data-enter="readSearch" enterkeyhint="search" autocomplete="off"><button class="btn tinted" style="--c:${listColour(l)}" data-a="readSearch">${s.busy === 'search' ? '…' : 'Search'}</button></div>`;
+    if (s.err) html += `<p class="hint" style="color:var(--red)">${esc(s.err)}</p>`;
+    if (s.results?.length) html += `<div class="group w-results">${s.results.map((r, i) => `<button class="row w-res" data-a="readPick" data-i="${i}">${r.poster ? `<img class="w-poster ${r.type === 'book' ? '' : 'sq'}" src="${esc(r.poster)}" alt="" loading="lazy">` : `<span class="w-poster ph ${r.type === 'book' ? '' : 'sq'}" style="--c:${listColour(l)}">${KIND[r.type].e}</span>`}<div class="row-main"><div class="row-title">${esc(r.title)}${r.year && r.type !== 'podcast' ? ` <span class="muted">(${esc(r.year)})</span>` : ''}</div><div class="row-meta"><span>${esc(r.by || '')}</span>${r.genre ? `<span>· ${esc(r.genre)}</span>` : ''}${r.episodes ? `<span>· ${r.episodes} episodes</span>` : ''}${r.pages ? `<span>· ${r.pages} pages</span>` : ''}${r.explicit ? '<span class="pill">Explicit</span>' : ''}</div>${r.overview ? `<div class="w-ov">${esc(r.overview)}</div>` : ''}</div></button>`).join('')}</div>`;
+    else if (s.results && !s.busy) html += '<p class="hint">Nothing found — type the details in yourself below.</p>';
+  }
+  if (d.poster || d.overview) html += `<div class="w-hero">${d.poster ? `<img class="${d.kind === 'book' ? '' : 'sq'}" src="${esc(d.poster)}" alt="">` : ''}<div>${d.overview ? `<p>${esc(d.overview)}</p>` : ''}${d.link ? `<a class="link-btn" href="${esc(d.link)}" target="_blank" rel="noopener" style="padding:0">${d.kind === 'book' ? 'More on Open Library' : d.kind === 'audio' ? 'Open in Apple Books' : 'Open in Apple Podcasts'} ›</a>` : ''}</div></div>`;
+  html += `<input class="big-input" id="w-title" value="${esc(d.text)}" placeholder="Title" data-input="watchField" data-f="text" autocomplete="off" style="margin-top:10px">
+    <div class="group" style="margin-top:10px">
+      <div class="field"><label>${d.kind === 'podcast' ? 'From' : 'By'}</label><input value="${esc(d.by)}" placeholder="${d.kind === 'podcast' ? 'e.g. Goalhanger' : 'Author'}" data-input="watchField" data-f="by"></div>
+      <div class="field"><label>Date (optional)</label><input type="date" value="${d.date}" data-change="watchDate"></div>
+    </div>
+    <p class="hint" style="margin-top:6px">A date is handy for a book club, a release or a library return.</p>`;
+  html += `<div class="section-label"><span>${d.kind === 'book' ? 'Where to get it' : 'Where to listen'}</span></div>
+    <div class="w-svcs edit">${d.where.map((w, i) => `<button class="svc-x" data-a="watchSvcDel" data-i="${i}">${svcBadge(l, w, true)}<span class="x">×</span></button>`).join('') || '<span class="muted" style="padding:6px 2px">None added</span>'}</div>
+    <div class="svc-pick" style="margin-top:8px">${READ_SVCS[d.kind].filter((n) => !d.where.some((w) => lc(w.name) === lc(n))).map((n) => `<button class="chip" data-a="watchSvcAdd" data-v="${esc(n)}">+ ${esc(n)}</button>`).join('')}</div>`;
+  const people = membersSorted();
+  const all = watchEveryone(l, d.assignees);
+  html += `<div class="section-label"><span>Who’s it for</span>${people.length > 1 ? `<button data-a="watchAll">${all ? 'Clear' : 'All family'}</button>` : ''}</div>
+    <div class="group" style="padding:12px 10px"><div class="who">${people.map((m) => `<button class="${d.assignees.includes(m.id) ? 'on' : ''}" data-a="watchWith" data-m="${m.id}">${avatar(m.id, 46)}${esc(m.name)}</button>`).join('')}</div></div>
+    <div class="group" style="margin-top:12px"><textarea class="textarea" placeholder="Notes" data-input="watchField" data-f="notes">${esc(d.notes)}</textarea></div>`;
+  if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteWatch">${icon('trash', 18, 2.2)} Remove from the list</button>`;
+  if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}${it.done ? ` · finished${it.done_by ? ' (' + esc(memberName(it.done_by)) + ')' : ''}` : ''}</p>`;
   return html;
 }
 
@@ -6135,7 +6189,8 @@ function askNewPassword() {
 /* ---------- Watchlist & sleep actions ---------- */
 const watchRowFromDraft = (d) => ({
   text: d.text.trim(), due: d.date || null, notes: d.notes.trim() || null, assignees: d.assignees,
-  data: { kind: d.kind, time: d.time || null, rating: ['sport', 'event'].includes(d.kind) ? null : d.rating || null, where: d.where, poster: d.poster, year: d.year || null, tmdb: d.tmdb, overview: d.overview || null, link: d.link, comp: d.comp || null, highlights: d.highlights || [], emoji: d.emoji || null },
+  data: { kind: d.kind, time: d.time || null, rating: ['sport', 'event'].includes(d.kind) ? null : d.rating || null, where: d.where, poster: d.poster, year: d.year || null, tmdb: d.tmdb, overview: d.overview || null, link: d.link, comp: d.comp || null, highlights: d.highlights || [], emoji: d.emoji || null,
+    ...(isRead(d.kind) ? { by: d.by?.trim() || null, explicit: !!d.explicit, episodes: d.episodes || null, pages: d.pages || null, genre: d.genre || null, src: d.src || null, time: null, rating: null } : {}) },
 });
 async function saveWatchDraft(s) {
   const d = s.draft;
@@ -6180,12 +6235,31 @@ async function addSleep(l, start, end, notes) {
 Object.assign(A, {
   openWatch: (el) => { const it = getItem(el.dataset.id); if (it) openSheet({ kind: 'watch', id: it.id, listId: it.list_id, draft: watchDraftFrom(it) }); },
   newWatch: (el) => openSheet({ kind: 'watch', listId: el.dataset.id, draft: blankWatch(), focus: 'ws-q' }),
+  newRead: (el) => openSheet({ kind: 'watch', listId: el.dataset.id, draft: blankWatch(null, 'book'), focus: 'ws-q' }),
+  readKind: (el) => { const s = topSheet(); if (s.draft.kind === el.dataset.v) return; s.draft.kind = el.dataset.v; s.draft.where = s.draft.where.filter((w) => READ_SVCS[el.dataset.v].includes(w.name)); if (!s.id) { s.results = null; s.err = ''; } renderSheets(true); if (!s.id) setTimeout(() => $('#ws-q')?.focus(), 30); },
+  readSearch: async () => {
+    const s = topSheet(); const q = ($('#ws-q')?.value || s.q || '').trim();
+    if (!q) return;
+    s.q = q; s.busy = 'search'; s.err = ''; renderSheets(true);
+    try { s.results = (await store.watch('reads', { type: s.draft.kind, q })).results || []; } catch (e) { s.err = e.message; s.results = null; }
+    s.busy = null; if (topSheet() === s) renderSheets(true);
+  },
+  readPick: async (el) => {
+    const s = topSheet(), r = s.results?.[+el.dataset.i];
+    if (!r) return;
+    const where = r.type === 'audio' ? [{ name: 'Apple Books', how: 'get' }] : r.type === 'podcast' ? [{ name: 'Apple Podcasts', how: 'get' }] : [];
+    Object.assign(s.draft, { text: r.title, by: r.by || '', year: r.year || '', poster: r.poster, overview: r.overview || '', link: r.link, explicit: !!r.explicit, episodes: r.episodes || null, pages: r.pages || null, genre: r.genre || '', src: { type: r.type, id: r.id }, where: [...where, ...s.draft.where.filter((w) => !where.some((x) => x.name === w.name))] });
+    s.results = null; renderSheets(true);
+    if (r.type === 'book' && !r.overview) {
+      try { const b = await store.watch('book', { id: r.id }); if (b.overview && s.draft.src?.id === r.id) { s.draft.overview = b.overview; if (topSheet() === s) renderSheets(true); } } catch { /* description is optional */ }
+    }
+  },
   watchKind: (el) => { topSheet().draft.kind = el.dataset.v; renderSheets(true); },
   watchRating: (el) => { const d = topSheet().draft; d.rating = d.rating === el.dataset.v ? '' : el.dataset.v; renderSheets(true); },
   watchWith: (el) => { const d = topSheet().draft, m = el.dataset.m; d.assignees = d.assignees.includes(m) ? d.assignees.filter((x) => x !== m) : [...d.assignees, m]; renderSheets(true); },
   watchAll: () => { const s = topSheet(), l = getList(s.listId); s.draft.assignees = watchEveryone(l, s.draft.assignees) ? [S.me] : membersSorted().map((m) => m.id); renderSheets(true); },
   watchSvcPick: () => { topSheet().pick = true; renderSheets(true); },
-  watchSvcAdd: (el) => { const s = topSheet(), n = el.dataset.v; if (!s.draft.where.some((w) => lc(w.name) === lc(n))) s.draft.where.push({ name: n, how: ['sport', 'event'].includes(s.draft.kind) ? 'tv' : 'stream' }); s.pick = false; renderSheets(true); },
+  watchSvcAdd: (el) => { const s = topSheet(), n = el.dataset.v; if (!s.draft.where.some((w) => lc(w.name) === lc(n))) s.draft.where.push({ name: n, how: ['sport', 'event'].includes(s.draft.kind) ? 'tv' : isRead(s.draft.kind) ? 'get' : 'stream' }); s.pick = false; renderSheets(true); },
   watchSvcType: () => { const v = $('#ws-svc')?.value.trim(); if (v) A.watchSvcAdd({ dataset: { v } }); },
   watchSvcDel: (el) => { topSheet().draft.where.splice(+el.dataset.i, 1); renderSheets(true); },
   watchSearch: async () => {
@@ -6238,7 +6312,7 @@ Object.assign(A, {
     S.sheets.pop();
     await saveWatchDraft(s);
     renderSheets(true);
-    toast(s.id ? 'Saved' : 'Added to the watchlist');
+    toast(s.id ? 'Saved' : isRead(s.draft.kind) ? 'Added to Reads & listens' : 'Added to the watchlist');
   },
   deleteWatch: async () => {
     const s = topSheet();
@@ -6364,6 +6438,7 @@ Object.assign(INPUT, {
 });
 Object.assign(ENTER, {
   watchSearch: () => A.watchSearch(),
+  readSearch: () => A.readSearch(),
   buyerSave: () => A.buyerSave(),
   buyerRename: () => A.buyerRename(),
   watchSvcType: () => A.watchSvcType(),

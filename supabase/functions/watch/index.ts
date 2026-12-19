@@ -1,6 +1,7 @@
 // McGaw Lists — Watchlist helper
 //  • Films & series: TMDB (UK age rating, where to watch in the UK, logos)
 //  • Sport & live events: Claude with web search finds fixtures, UK times and UK TV channels
+//  • Reads & listens: books (Open Library), audiobooks and podcasts (Apple's UK store) — no keys needed
 // Secrets: TMDB_TOKEN (TMDB "API Read Access Token" or v3 API key), ANTHROPIC_API_KEY (already set for Outlook)
 // Deploy with "Verify JWT" ON — only signed-in family members can use it.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -233,6 +234,60 @@ Reply with ONLY a JSON array with one object: [{"title":"...","start":"YYYY-MM-D
   return { event: ev, checked: now.toISOString() };
 }
 
+/* ---------- Reads & listens: books, audiobooks, podcasts ---------- */
+const clean = (h: unknown) => String(h ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&rsquo;/g, "'").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+const short = (t: string, n = 600) => (t.length > n ? t.slice(0, n).replace(/\s+\S*$/, "") + "…" : t);
+async function getJson(url: string) {
+  const r = await fetcher(url, { headers: { accept: "application/json", "User-Agent": "McGawLists/1.0 (family watchlist)" } });
+  if (!r.ok) throw new Error(`Search failed (${r.status}) — try again in a moment`);
+  return await r.json();
+}
+export async function reads(type: string, q: string) {
+  q = String(q || "").trim();
+  if (!q) return { results: [] };
+  const key = `reads:${type}:${q.toLowerCase()}`;
+  const hit = await cacheGet(key, 24);
+  if (hit) return hit;
+  let results: Any[] = [];
+  if (type === "book") {
+    // Open Library: free, no key. Covers come from covers.openlibrary.org
+    const j = await getJson(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median,edition_count`);
+    results = (j.docs || []).slice(0, 10).map((b: Any) => ({
+      id: String(b.key || "").replace("/works/", ""), type: "book", title: b.title, by: (b.author_name || []).slice(0, 2).join(", "),
+      year: b.first_publish_year ? String(b.first_publish_year) : "", poster: b.cover_i ? `https://covers.openlibrary.org/b/id/${b.cover_i}-M.jpg` : null,
+      pages: b.number_of_pages_median || null, link: b.key ? `https://openlibrary.org${b.key}` : null, overview: "",
+    }));
+  } else if (type === "audio" || type === "podcast") {
+    // Apple's search (UK store): audiobooks from Apple Books, podcasts from Apple Podcasts
+    const media = type === "audio" ? "media=audiobook&entity=audiobook" : "media=podcast&entity=podcast";
+    const j = await getJson(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&${media}&country=GB&limit=10`);
+    results = (j.results || []).slice(0, 10).map((r: Any) => ({
+      id: String(r.collectionId ?? r.trackId ?? ""), type, title: r.collectionName || r.trackName, by: r.artistName || "",
+      year: r.releaseDate ? String(r.releaseDate).slice(0, 4) : "",
+      poster: (r.artworkUrl600 || r.artworkUrl100 || "").replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, "/300x300bb.$2") || null,
+      overview: short(clean(r.description || "")), genre: r.primaryGenreName || "", episodes: type === "podcast" ? r.trackCount || null : null,
+      explicit: /explicit/i.test(`${r.collectionExplicitness || ""} ${r.contentAdvisoryRating || ""}`),
+      price: type === "audio" && typeof r.collectionPrice === "number" ? `£${r.collectionPrice.toFixed(2)}` : null,
+      link: r.collectionViewUrl || r.trackViewUrl || null,
+    }));
+  } else throw new Error("Unknown kind of search");
+  const out = { results };
+  await cachePut(key, out);
+  return out;
+}
+// A book's description (Open Library keeps it on the "work")
+export async function bookInfo(id: string) {
+  if (!/^OL\d+W$/.test(String(id))) return { overview: "" };
+  const key = `book:${id}`;
+  const hit = await cacheGet(key, 24 * 30);
+  if (hit) return hit;
+  const j = await getJson(`https://openlibrary.org/works/${id}.json`);
+  const d = typeof j.description === "string" ? j.description : j.description?.value || "";
+  const out = { overview: short(clean(d.replace(/\(\[source\]\[\d+\]\)[\s\S]*$/, "").replace(/-{5,}[\s\S]*$/, ""))) };
+  await cachePut(key, out);
+  return out;
+}
+
 /* ---------- Handler ---------- */
 export async function handle(req: Request) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -245,6 +300,8 @@ export async function handle(req: Request) {
       case "providers": return json(await providers());
       case "fixtures": return json(await fixtures(body.query, body.months, !!body.force));
       case "channel": return json(await channel(body.title, body.date));
+      case "reads": return json(await reads(body.type, body.q));
+      case "book": return json(await bookInfo(body.id));
       case "ping": return json({ ok: true, tmdb: !!env("TMDB_TOKEN"), claude: !!env("ANTHROPIC_API_KEY") });
     }
     return json({ error: "Unknown action" }, 400);

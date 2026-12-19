@@ -1219,3 +1219,8 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .bin-txt b span { font-weight: 400; color: var(--label2); }
 .bin-txt > span { font-size: 14px; color: var(--label2); }
 .bin-chev { color: var(--label3, #c4c4c6); flex: none; }
+
+/* Reads & listens */
+.w-actions .w-reads { grid-column: 1 / -1; }
+.w-poster.sq { width: 56px; height: 56px; }
+.w-hero img.sq { height: auto; aspect-ratio: 1; }
