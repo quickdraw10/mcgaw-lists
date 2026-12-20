@@ -2262,8 +2262,8 @@ function diaryView(l) {
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newDate" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add a date</button>
       <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button>
-      <button class="btn secondary" data-a="outlookCalOpen" data-id="${l.id}" title="Pick events from your Outlook calendar — or drag a calendar (.ics) file onto this page">📥 Outlook</button></div>
-      <input type="file" id="d-import" accept=".ics,text/calendar" multiple hidden data-change="dateImportFile" data-id="${l.id}">`;
+      <button class="btn secondary" data-a="outlookCalOpen" data-id="${l.id}" title="Pick events from your Outlook calendar — or drag an Outlook appointment onto this page">📥 Outlook</button></div>
+      <input type="file" id="d-import" accept=".ics,.msg,text/calendar,application/vnd.ms-outlook" multiple hidden data-change="dateImportFile" data-id="${l.id}">`;
   if (!how) html += `<button class="d-banner" data-a="diaryHowOpen" data-id="${l.id}" style="--c:${listColour(l)}"><b>How do you keep your diary?</b><span>Outlook, iPhone, Google or paper — so the right button shows on each date.</span></button>`;
   else if (todo.length && how !== 'feed') html += `<div class="d-banner" style="--c:${listColour(l)}"><b>${todo.length} date${todo.length === 1 ? '' : 's'} to put in your diary</b>
     <div class="d-banner-b"><button class="btn tinted" style="--c:${listColour(l)}" data-a="dateAddAll" data-id="${l.id}">${how === 'paper' ? 'Tick all as written in' : how === 'app' ? 'Tick all' : (todo.length === 1 ? 'Add it' : 'Add all ' + todo.length)}</button><button class="btn secondary" data-a="setUi" data-k="dpend-${l.id}" data-v="${pend ? '0' : '1'}">${pend ? 'Show everything' : 'Show them'}</button></div></div>`;
@@ -2319,7 +2319,7 @@ const londonParts = (d) => { const p = Object.fromEntries(new Intl.DateTimeForma
 function icsWhen(prop) {
   // "DTSTART;VALUE=DATE:20270108", "DTSTART;TZID=GMT Standard Time:20270108T180000", "DTSTART:20270108T180000Z"
   if (!prop) return null;
-  const v = prop.value.trim(), m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(v);
+  const v = prop.value.trim(), m = /(\d{4})-?(\d{2})-?(\d{2})(?:T(\d{2}):?(\d{2}):?(\d{2})?(Z)?)?\s*$/.exec(v);
   if (!m) return null;
   const date = `${m[1]}-${m[2]}-${m[3]}`;
   if (!m[4] || /VALUE=DATE(?!-)/i.test(prop.params)) return { date, time: null };
@@ -2334,7 +2334,7 @@ function parseIcs(text) {
     if (/^BEGIN:VEVENT/i.test(ln)) { ev = {}; continue; }
     if (/^END:VEVENT/i.test(ln)) { if (ev) out.push(ev); ev = null; continue; }
     if (!ev) continue;
-    const m = /^([A-Z-]+)((?:;[^:]*)?):(.*)$/i.exec(ln);
+    const m = /^([A-Z0-9-]+)((?:;(?:"[^"]*"|[^:;"])*)*):(.*)$/i.exec(ln.replace(/^\uFEFF/, ''));
     if (m && !ev[m[1].toUpperCase()]) ev[m[1].toUpperCase()] = { params: m[2] || '', value: m[3] };
   }
   return out.map((e) => {
@@ -2352,13 +2352,43 @@ function parseIcs(text) {
       where: unesc(e.LOCATION?.value || '').replace(/^Microsoft Teams Meeting$/i, 'Teams').trim(), notes, yearly: /FREQ=YEARLY/i.test(e.RRULE?.value || '') };
   }).filter(Boolean);
 }
+// Outlook items (.msg — what classic Outlook makes when you drag an appointment out). The reader is only
+// downloaded the first time one is used (vendor/msgreader.min.js, Apache 2.0).
+async function loadMsgReader() {
+  if (window.MsgReader) return;
+  await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'vendor/msgreader.min.js'; sc.onload = res; sc.onerror = () => rej(new Error('Couldn’t load the Outlook reader — check your connection')); document.head.appendChild(sc); });
+}
+function msgEvents(buf) {
+  const d = new window.MsgReader(buf).getFileData();
+  if (!d.apptStartWhole) return [];
+  const a = londonParts(new Date(d.apptStartWhole)), b = londonParts(new Date(d.apptEndWhole || d.apptStartWhole));
+  const allDay = a.time === '00:00' && b.time === '00:00' && b.date > a.date; // all-day events run midnight to midnight
+  let endDate = '', endTime = '';
+  if (allDay) { const last = ymd(addDays(parseYmd(b.date), -1)); if (last > a.date) endDate = last; }
+  else { endTime = b.time; if (b.date > a.date) endDate = b.date; }
+  let notes = String(d.body || '').split(/_{10,}|Microsoft Teams (?:meeting|Need help)|Join on your computer/i)[0].replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (notes.length > 500) notes = notes.slice(0, 500).replace(/\s+\S*$/, '') + '…';
+  return [{ text: String(d.subject || 'Untitled').trim(), date: a.date, time: allDay ? '' : a.time, endTime, endDate,
+    where: String(d.apptLocation || '').replace(/^Microsoft Teams Meeting$/i, 'Teams').trim(), notes, yearly: false }];
+}
 async function dateImport(l, files) {
   const evs = [];
   for (const f of files) {
-    if (!/\.ics$/i.test(f.name) && !/calendar/i.test(f.type)) { toast(/\.msg$/i.test(f.name) ? 'That’s an Outlook message — drag the appointment to your desktop first, then drop that file here' : `${f.name} isn’t a calendar file (.ics)`); continue; }
-    evs.push(...parseIcs(await f.text()));
+    const isMsg = /\.msg$/i.test(f.name) || /ms-outlook/i.test(f.type);
+    if (!isMsg && !/\.ics$/i.test(f.name) && !/calendar/i.test(f.type)) { toast(`${f.name} isn’t a calendar file — use an Outlook appointment (.msg) or a calendar file (.ics)`); continue; }
+    if (!f.size) { toast('That came through empty — drag the event from Outlook onto your desktop first, then drop that file here'); return; }
+    if (isMsg) {
+      try { await loadMsgReader(); const got = msgEvents(await f.arrayBuffer()); if (!got.length) console.warn('No appointment in', f.name); evs.push(...got); }
+      catch (e) { console.warn('msg', e); toast(/reader/i.test(e.message) ? e.message : 'Couldn’t read that Outlook item'); return; }
+      continue;
+    }
+    let txt = await f.text();
+    if (txt.includes('\u0000')) txt = new TextDecoder('utf-16le').decode(await f.arrayBuffer()); // Outlook sometimes saves as UTF-16
+    const got = parseIcs(txt);
+    if (!got.length) console.warn('No events read from', f.name, txt.slice(0, 600));
+    evs.push(...got);
   }
-  if (!evs.length) { if (files.length) toast('No dates found in that file'); return; }
+  if (!evs.length) { if (files.length) toast('Couldn’t read a date from that file — send it to Claude to take a look'); return; }
   if (evs.length === 1) { const e = evs[0]; openSheet({ kind: 'date', listId: l.id, draft: { ...blankDate(e.date), ...e, cat: 'other' } }); return; }
   openSheet({ kind: 'dateImport', listId: l.id, evs: evs.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)), pick: evs.map(() => true) });
 }
@@ -2402,8 +2432,8 @@ function outlookCalSheet(s) {
   const evs = (s.events || []).filter((e) => (!s.hideRepeats || !e.recurring) && (!q || lc(e.subject + ' ' + e.where).includes(q)));
   const n = Object.values(s.pick || {}).filter(Boolean).length;
   let html = head('From Outlook', undefined, `<button class="txt r" data-a="outlookCalAdd" ${n ? '' : 'disabled style="opacity:.4"'}>Add${n ? ' ' + n : ''}</button>`);
-  if (s.notConnected) return html + `<p class="hint" style="margin-top:0">Connect your work Outlook and you can pick events from its calendar here. The app only reads it — nothing in Outlook changes.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Connect work Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
-  if (s.reconnect) return html + `<p class="hint" style="margin-top:0">To show your calendar here, Outlook needs to be reconnected once so the app can ask Microsoft for permission to <b>read</b> your calendar (it never changes anything). Your emails-to-tasks keep working either way.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Reconnect Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
+  if (s.notConnected) return html + `<p class="hint" style="margin-top:0">Connect your work Outlook and you can pick events from its calendar here. The app only reads it — nothing in Outlook changes.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Connect work Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use an Outlook appointment or calendar file</button>`;
+  if (s.reconnect) return html + `<p class="hint" style="margin-top:0">To show your calendar here, Outlook needs to be reconnected once so the app can ask Microsoft for permission to <b>read</b> your calendar (it never changes anything). Your emails-to-tasks keep working either way.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Reconnect Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use an Outlook appointment or calendar file</button>`;
   html += `<div class="seg" style="margin-top:4px">${[[14, 'Next 2 weeks'], [60, '2 months'], [180, '6 months']].map(([d, t]) => `<button class="${s.days === d ? 'on' : ''}" data-a="outlookCalDays" data-v="${d}">${t}</button>`).join('')}</div>
     <input class="big-input" style="margin-top:10px" placeholder="Search your calendar…" value="${esc(s.q || '')}" data-input="outlookCalQ" autocomplete="off">
     <div class="chips wrap" style="margin-top:10px"><button class="chip" data-a="outlookCalRepeats">${s.hideRepeats ? '☑️' : '⬜'} Hide repeating meetings</button></div>`;
@@ -2420,7 +2450,7 @@ function outlookCalSheet(s) {
     }).join('') + '</div>';
     html += '<p class="hint">They go in everyone’s diary as Work — tap one afterwards to change who it’s for or the category.</p>';
   }
-  html += `<button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
+  html += `<button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use an Outlook appointment or calendar file</button>`;
   return html;
 }
 
