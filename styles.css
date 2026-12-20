@@ -1205,8 +1205,8 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .dcal-d.out { color: var(--label3, #aaa); opacity: .5; }
 .dcal-d.today span { background: var(--c, var(--accent)); color: #fff; font-weight: 700; }
 .dcal-d.sel { background: var(--fill2); }
-.dcal-d i { display: flex; gap: 2px; height: 6px; margin-top: 3px; }
-.dcal-d i b { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.dcal-d i { display: flex; gap: 3px; height: 10px; margin-top: 3px; }
+.dcal-d i b { width: 10px; height: 10px; border-radius: 50%; }
 
 /* Next bins line (home) */
 .bin-line { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--card); color: var(--label); font: inherit; text-align: left; box-shadow: var(--shadow, none); }

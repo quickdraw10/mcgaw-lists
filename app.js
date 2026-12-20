@@ -2226,18 +2226,26 @@ function dateRow(it, l, day) {
 const monthName = (ym) => ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+ym.slice(5, 7) - 1];
 const ymAdd = (ym, n) => { const x = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return ymd(x).slice(0, 7); };
 const ymLast = (ym) => ymd(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0));
+// A calendar dot: the person's own colour, or a pie split equally between everyone the date is for
+function whoDot(it) {
+  const cols = (it.assignees || []).map((m) => member(m)?.colour).filter(Boolean);
+  if (!cols.length) return DCAT[it.data?.cat]?.c || DCAT.other.c;
+  if (cols.length === 1) return cols[0];
+  const step = 100 / cols.length;
+  return `conic-gradient(${cols.map((c, i) => `${c} ${(i * step).toFixed(2)}% ${((i + 1) * step).toFixed(2)}%`).join(', ')})`;
+}
 function dateGrid(l, ym, entries) {
   const t = today(), sel = ui('dsel-' + l.id, null);
   const first = parseYmd(ym + '-01'), last = parseYmd(ymLast(ym));
   const byDay = {};
   for (const { it, day } of entries) {
     const span = it.data?.yearly ? 0 : Math.min(40, Math.round((parseYmd(dateEnd(it)) - parseYmd(it.due)) / 864e5));
-    for (let k = 0; k <= span; k++) { const s = ymd(addDays(parseYmd(day), k)); (byDay[s] = byDay[s] || []).push(DCAT[it.data?.cat]?.c || DCAT.other.c); }
+    for (let k = 0; k <= span; k++) { const s = ymd(addDays(parseYmd(day), k)); (byDay[s] = byDay[s] || []).push(whoDot(it)); }
   }
   let cells = '';
   for (let d = startOfWeek(first); d <= last || d.getDay() !== 1; d = addDays(d, 1)) {
     const s = ymd(d), dots = byDay[s] || [];
-    cells += `<button class="dcal-d ${s.slice(0, 7) !== ym ? 'out' : ''} ${s === t ? 'today' : ''} ${s === sel ? 'sel' : ''}" data-a="dateDay" data-id="${l.id}" data-v="${s}"><span>${d.getDate()}</span><i>${dots.slice(0, 3).map((c) => `<b style="--c:${c}"></b>`).join('')}</i></button>`;
+    cells += `<button class="dcal-d ${s.slice(0, 7) !== ym ? 'out' : ''} ${s === t ? 'today' : ''} ${s === sel ? 'sel' : ''}" data-a="dateDay" data-id="${l.id}" data-v="${s}"><span>${d.getDate()}</span><i>${dots.slice(0, 3).map((bg) => `<b style="background:${bg}"></b>`).join('')}</i></button>`;
   }
   return `<div class="group dcal"><div class="dcal-h"><button class="icon-btn" data-a="dateMonth" data-id="${l.id}" data-v="-1" aria-label="Previous month">${icon('chevL', 20, 2.4)}</button>
     <b>${monthName(ym)} ${ym.slice(0, 4)}</b><button class="icon-btn" data-a="dateMonth" data-id="${l.id}" data-v="1" aria-label="Next month" style="transform:scaleX(-1)">${icon('chevL', 20, 2.4)}</button></div>
@@ -2256,7 +2264,7 @@ function diaryView(l) {
       <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button></div>`;
   if (!how) html += `<button class="d-banner" data-a="diaryHowOpen" data-id="${l.id}" style="--c:${listColour(l)}"><b>How do you keep your diary?</b><span>Outlook, iPhone, Google or paper — so the right button shows on each date.</span></button>`;
   else if (todo.length && how !== 'feed') html += `<div class="d-banner" style="--c:${listColour(l)}"><b>${todo.length} date${todo.length === 1 ? '' : 's'} to put in your diary</b>
-    <div class="d-banner-b"><button class="btn tinted" style="--c:${listColour(l)}" data-a="dateAddAll" data-id="${l.id}">${how === 'paper' ? 'Tick all as written in' : how === 'app' ? 'Tick all' : 'Add all ' + todo.length}</button><button class="btn secondary" data-a="setUi" data-k="dpend-${l.id}" data-v="${pend ? '0' : '1'}">${pend ? 'Show everything' : 'Show them'}</button></div></div>`;
+    <div class="d-banner-b"><button class="btn tinted" style="--c:${listColour(l)}" data-a="dateAddAll" data-id="${l.id}">${how === 'paper' ? 'Tick all as written in' : how === 'app' ? 'Tick all' : (todo.length === 1 ? 'Add it' : 'Add all ' + todo.length)}</button><button class="btn secondary" data-a="setUi" data-k="dpend-${l.id}" data-v="${pend ? '0' : '1'}">${pend ? 'Show everything' : 'Show them'}</button></div></div>`;
   const pchips = [`<button class="chip ${pf === 'all' ? 'on' : ''}" data-a="setUi" data-k="dp-${l.id}" data-v="all">Everyone’s</button>`, ...membersSorted().map((m) => `<button class="chip ${pf === m.id ? 'on' : ''}" data-a="setUi" data-k="dp-${l.id}" data-v="${m.id}"><span class="dot" style="--c:${m.colour}"></span>${esc(m.name)}</button>`)].join('');
   html += `<div class="chips" style="margin:12px -16px 0">${pchips}</div>`;
   if (pend && todo.length) {
@@ -2314,7 +2322,7 @@ function dateSheet(s) {
   let html = head(it ? 'Date' : 'New date', it ? `<button class="txt back-txt" data-a="closeSheet">${icon('chevL', 18, 2.6)}Back</button>` : undefined,
     `<button class="txt r" data-a="saveDate" ${ok ? '' : 'disabled style="opacity:.4"'}>${it ? 'Save' : 'Add'}</button>`);
   html += `<input class="big-input" id="d-title" value="${esc(d.text)}" placeholder="What’s on? e.g. Parents’ evening" data-input="dateField" data-f="text" autocomplete="off">
-    <div class="chips" style="margin:10px -16px 0">${Object.entries(DCAT).map(([k, v]) => `<button class="chip ${d.cat === k ? 'on' : ''}" data-a="dateCat" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
+    <div class="chips wrap" style="margin-top:10px">${Object.entries(DCAT).map(([k, v]) => `<button class="chip ${d.cat === k ? 'on' : ''}" data-a="dateCat" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div>
     <div class="group" style="margin-top:10px">
       <div class="field"><label>Date</label><input type="date" value="${d.date}" data-change="dateF" data-f="date"></div>
       <div class="field"><label>Starts</label><input type="time" value="${d.time}" data-change="dateF" data-f="time">${d.time ? '' : '<span class="muted" style="margin-left:6px">All day</span>'}</div>
