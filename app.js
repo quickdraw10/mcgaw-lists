@@ -2261,7 +2261,9 @@ function diaryView(l) {
   const how = diaryHow(l);
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newDate" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add a date</button>
-      <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button></div>`;
+      <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button>
+      <button class="btn secondary" data-a="dateImportPick" data-id="${l.id}" title="Add dates from an Outlook or calendar (.ics) file — or drag one onto this page">📥 From Outlook</button></div>
+      <input type="file" id="d-import" accept=".ics,text/calendar" multiple hidden data-change="dateImportFile" data-id="${l.id}">`;
   if (!how) html += `<button class="d-banner" data-a="diaryHowOpen" data-id="${l.id}" style="--c:${listColour(l)}"><b>How do you keep your diary?</b><span>Outlook, iPhone, Google or paper — so the right button shows on each date.</span></button>`;
   else if (todo.length && how !== 'feed') html += `<div class="d-banner" style="--c:${listColour(l)}"><b>${todo.length} date${todo.length === 1 ? '' : 's'} to put in your diary</b>
     <div class="d-banner-b"><button class="btn tinted" style="--c:${listColour(l)}" data-a="dateAddAll" data-id="${l.id}">${how === 'paper' ? 'Tick all as written in' : how === 'app' ? 'Tick all' : (todo.length === 1 ? 'Add it' : 'Add all ' + todo.length)}</button><button class="btn secondary" data-a="setUi" data-k="dpend-${l.id}" data-v="${pend ? '0' : '1'}">${pend ? 'Show everything' : 'Show them'}</button></div></div>`;
@@ -2311,6 +2313,75 @@ function datesCard() {
     ${es.length ? es.map(({ it, day }) => `<button class="dash-task" data-a="openDate" data-id="${it.id}"><span class="dash-time">${day === t ? 'Today' : fmtDue(day)}</span><span class="dash-tt">${(DCAT[it.data?.cat] || DCAT.other).e} ${esc(it.text)}</span></button>`).join('') : '<div class="dash-sub">Nothing in the next few weeks</div>'}
     ${todo ? `<button class="link-btn dash-link" data-a="go" data-h="#/list/${dl.id}">${todo} to put in your diary ›</button>` : ''}</section>`;
 }
+
+/* Bringing dates in from Outlook (or any calendar): .ics files, picked or dragged onto the page */
+const londonParts = (d) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }; };
+function icsWhen(prop) {
+  // "DTSTART;VALUE=DATE:20270108", "DTSTART;TZID=GMT Standard Time:20270108T180000", "DTSTART:20270108T180000Z"
+  if (!prop) return null;
+  const v = prop.value.trim(), m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(v);
+  if (!m) return null;
+  const date = `${m[1]}-${m[2]}-${m[3]}`;
+  if (!m[4] || /VALUE=DATE(?!-)/i.test(prop.params)) return { date, time: null };
+  if (m[7]) return londonParts(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])));
+  return { date, time: `${m[4]}:${m[5]}` }; // a named time zone (Outlook uses UK time here) or local time
+}
+function parseIcs(text) {
+  const lines = String(text).replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').split('\n');
+  const unesc = (v) => v.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1');
+  const out = []; let ev = null;
+  for (const ln of lines) {
+    if (/^BEGIN:VEVENT/i.test(ln)) { ev = {}; continue; }
+    if (/^END:VEVENT/i.test(ln)) { if (ev) out.push(ev); ev = null; continue; }
+    if (!ev) continue;
+    const m = /^([A-Z-]+)((?:;[^:]*)?):(.*)$/i.exec(ln);
+    if (m && !ev[m[1].toUpperCase()]) ev[m[1].toUpperCase()] = { params: m[2] || '', value: m[3] };
+  }
+  return out.map((e) => {
+    const st = icsWhen(e.DTSTART), en = icsWhen(e.DTEND);
+    if (!st) return null;
+    let endDate = '', endTime = '';
+    if (en) {
+      if (!st.time && en.date > st.date) { const last = ymd(addDays(parseYmd(en.date), -1)); if (last > st.date) endDate = last; } // all-day ends are "the day after"
+      if (st.time && en.time) { endTime = en.time; if (en.date > st.date) endDate = en.date; }
+    }
+    // Outlook adds Teams joining details and long lines of underscores — keep just the note itself
+    let notes = unesc(e.DESCRIPTION?.value || '').split(/_{10,}|Microsoft Teams (?:meeting|Need help)|Join on your computer/i)[0].replace(/\n{3,}/g, '\n\n').trim();
+    if (notes.length > 500) notes = notes.slice(0, 500).replace(/\s+\S*$/, '') + '…';
+    return { text: unesc(e.SUMMARY?.value || 'Untitled').trim(), date: st.date, time: st.time || '', endTime, endDate,
+      where: unesc(e.LOCATION?.value || '').replace(/^Microsoft Teams Meeting$/i, 'Teams').trim(), notes, yearly: /FREQ=YEARLY/i.test(e.RRULE?.value || '') };
+  }).filter(Boolean);
+}
+async function dateImport(l, files) {
+  const evs = [];
+  for (const f of files) {
+    if (!/\.ics$/i.test(f.name) && !/calendar/i.test(f.type)) { toast(/\.msg$/i.test(f.name) ? 'That’s an Outlook message — drag the appointment to your desktop first, then drop that file here' : `${f.name} isn’t a calendar file (.ics)`); continue; }
+    evs.push(...parseIcs(await f.text()));
+  }
+  if (!evs.length) { if (files.length) toast('No dates found in that file'); return; }
+  if (evs.length === 1) { const e = evs[0]; openSheet({ kind: 'date', listId: l.id, draft: { ...blankDate(e.date), ...e, cat: 'other' } }); return; }
+  openSheet({ kind: 'dateImport', listId: l.id, evs: evs.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)), pick: evs.map(() => true) });
+}
+function dateImportSheet(s) {
+  const n = s.pick.filter(Boolean).length;
+  let html = head(`${s.evs.length} dates found`, undefined, `<button class="txt r" data-a="dateImportAdd" ${n ? '' : 'disabled style="opacity:.4"'}>Add ${n}</button>`);
+  html += '<p class="hint" style="margin-top:0">They’ll go in everyone’s diary — tap one afterwards to change who it’s for or the category.</p>';
+  html += `<div class="group">${s.evs.map((e, i) => `<button class="row d-how" data-a="dateImportTick" data-i="${i}"><span class="d-how-e">${s.pick[i] ? '☑️' : '⬜'}</span><div class="row-main"><div class="row-title">${esc(e.text)}</div><div class="row-meta"><span>${e.yearly ? parseYmd(e.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' · every year' : fmtDay(parseYmd(e.date))}${e.time ? ', ' + e.time + (e.endTime ? '–' + e.endTime : '') : ''}${e.endDate ? ' – ' + fmtDay(parseYmd(e.endDate)) : ''}</span>${e.where ? `<span>· ${esc(e.where)}</span>` : ''}</div></div></button>`).join('')}</div>`;
+  return html;
+}
+// Drag a calendar file anywhere onto a Family dates list
+document.addEventListener('dragover', (ev) => {
+  const l = S.data && (location.hash.match(/^#\/list\/(.+)$/) || [])[1] && getList(location.hash.split('/')[2]);
+  if (l?.type !== 'diary' || !ev.dataTransfer?.types?.includes('Files')) return;
+  ev.preventDefault(); document.body.classList.add('d-dropping');
+});
+document.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) document.body.classList.remove('d-dropping'); });
+document.addEventListener('drop', (ev) => {
+  document.body.classList.remove('d-dropping');
+  const l = S.data && getList((location.hash.split('/')[2]) || '');
+  if (l?.type !== 'diary' || !ev.dataTransfer?.files?.length) return;
+  ev.preventDefault(); dateImport(l, [...ev.dataTransfer.files]);
+});
 
 /* Date sheet: add or edit a date */
 function blankDate(day) { return { text: '', cat: 'other', date: day || '', time: '', endTime: '', endDate: '', where: '', yearly: false, assignees: membersSorted().map((m) => m.id), notes: '' }; }
@@ -2927,6 +2998,7 @@ function sheetHtml(s) {
     case 'date': return dateSheet(s);
     case 'diaryHow': return diaryHowSheet(s);
     case 'iphoneCal': return iphoneCalSheet(s);
+    case 'dateImport': return dateImportSheet(s);
     case 'bins': return binsSheet();
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
@@ -6614,6 +6686,14 @@ Object.assign(A, {
     if (s.then?.length) { S.sheets.pop(); renderSheets(true); const items = s.then.map(getItem).filter(Boolean); if (items.length && v !== 'feed') dateDo(getList(l.id), items); return; }
     renderSheets(true);
   },
+  dateImportPick: () => $('#d-import')?.click(),
+  dateImportTick: (el) => { const s = topSheet(); s.pick[+el.dataset.i] = !s.pick[+el.dataset.i]; renderSheets(true); },
+  dateImportAdd: async () => {
+    const s = topSheet(), l = getList(s.listId), chosen = s.evs.filter((_, i) => s.pick[i]);
+    S.sheets.pop(); renderSheets(true);
+    for (const e of chosen) await saveDateDraft({ listId: l.id, draft: { ...blankDate(e.date), ...e, cat: 'other' } });
+    toast(`Added ${chosen.length} date${chosen.length === 1 ? '' : 's'}`);
+  },
   iphoneCalDone: async () => {
     const s = topSheet(), l = getList(s.listId);
     await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), how: { ...(l.settings?.how || {}), [S.me]: 'feed' } } });
@@ -6632,5 +6712,6 @@ Object.assign(INPUT, {
   dateField: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; const ok = d.text.trim() && d.date; const b = $('[data-a="saveDate"]'); if (b) { b.disabled = !ok; b.style.opacity = ok ? 1 : 0.4; } },
 });
 Object.assign(CHANGE, {
+  dateImportFile: (el) => { const l = getList(el.dataset.id); const files = [...el.files]; el.value = ''; if (l) dateImport(l, files); },
   dateF: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; if (el.dataset.f === 'date' && d.endDate && d.endDate < d.date) d.endDate = ''; renderSheets(true); },
 });
