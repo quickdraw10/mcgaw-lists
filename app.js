@@ -2262,7 +2262,7 @@ function diaryView(l) {
   let html = `<div class="w-actions">
       <button class="btn tinted" data-a="newDate" data-id="${l.id}" style="--c:${listColour(l)}">${icon('plus', 20, 2.4)} Add a date</button>
       <button class="btn secondary" data-a="diaryHowOpen" data-id="${l.id}">${how ? DIARY_HOW[how].e : '📅'} My diary</button>
-      <button class="btn secondary" data-a="dateImportPick" data-id="${l.id}" title="Add dates from an Outlook or calendar (.ics) file — or drag one onto this page">📥 From Outlook</button></div>
+      <button class="btn secondary" data-a="outlookCalOpen" data-id="${l.id}" title="Pick events from your Outlook calendar — or drag a calendar (.ics) file onto this page">📥 Outlook</button></div>
       <input type="file" id="d-import" accept=".ics,text/calendar" multiple hidden data-change="dateImportFile" data-id="${l.id}">`;
   if (!how) html += `<button class="d-banner" data-a="diaryHowOpen" data-id="${l.id}" style="--c:${listColour(l)}"><b>How do you keep your diary?</b><span>Outlook, iPhone, Google or paper — so the right button shows on each date.</span></button>`;
   else if (todo.length && how !== 'feed') html += `<div class="d-banner" style="--c:${listColour(l)}"><b>${todo.length} date${todo.length === 1 ? '' : 's'} to put in your diary</b>
@@ -2382,6 +2382,47 @@ document.addEventListener('drop', (ev) => {
   if (l?.type !== 'diary' || !ev.dataTransfer?.files?.length) return;
   ev.preventDefault(); dateImport(l, [...ev.dataTransfer.files]);
 });
+
+/* Pick events straight from the Outlook calendar (read-only; the "outlook" function) */
+async function outlookCalLoad(s) {
+  s.busy = true; s.err = ''; s.reconnect = false; s.notConnected = false;
+  if (topSheet() === s) renderSheets(true);
+  try {
+    const r = await store.outlook('events', { days: s.days });
+    if (r.needsReconnect) s.reconnect = true;
+    else { s.events = (r.events || []).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)); s.pick = {}; }
+  } catch (e) { if (/isn’t connected|not connected/i.test(e.message)) s.notConnected = true; else s.err = e.message; }
+  s.busy = false;
+  if (topSheet() === s) renderSheets(true);
+}
+function outlookCalSheet(s) {
+  const l = getList(s.listId);
+  const added = new Set(itemsOf(l.id).map((i) => i.data?.src?.outlook).filter(Boolean));
+  const q = lc(s.q || '');
+  const evs = (s.events || []).filter((e) => (!s.hideRepeats || !e.recurring) && (!q || lc(e.subject + ' ' + e.where).includes(q)));
+  const n = Object.values(s.pick || {}).filter(Boolean).length;
+  let html = head('From Outlook', undefined, `<button class="txt r" data-a="outlookCalAdd" ${n ? '' : 'disabled style="opacity:.4"'}>Add${n ? ' ' + n : ''}</button>`);
+  if (s.notConnected) return html + `<p class="hint" style="margin-top:0">Connect your work Outlook and you can pick events from its calendar here. The app only reads it — nothing in Outlook changes.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Connect work Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
+  if (s.reconnect) return html + `<p class="hint" style="margin-top:0">To show your calendar here, Outlook needs to be reconnected once so the app can ask Microsoft for permission to <b>read</b> your calendar (it never changes anything). Your emails-to-tasks keep working either way.</p><button class="btn tinted" style="--c:${listColour(l)}" data-a="outlookConnect">Reconnect Outlook</button><button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
+  html += `<div class="seg" style="margin-top:4px">${[[14, 'Next 2 weeks'], [60, '2 months'], [180, '6 months']].map(([d, t]) => `<button class="${s.days === d ? 'on' : ''}" data-a="outlookCalDays" data-v="${d}">${t}</button>`).join('')}</div>
+    <input class="big-input" style="margin-top:10px" placeholder="Search your calendar…" value="${esc(s.q || '')}" data-input="outlookCalQ" autocomplete="off">
+    <div class="chips wrap" style="margin-top:10px"><button class="chip" data-a="outlookCalRepeats">${s.hideRepeats ? '☑️' : '⬜'} Hide repeating meetings</button></div>`;
+  if (s.busy) html += '<p class="hint">Reading your calendar…</p>';
+  else if (s.err) html += `<p class="hint" style="color:var(--red)">${esc(s.err)}</p>`;
+  else if (!evs.length) html += '<p class="hint">Nothing in your calendar for then.</p>';
+  else {
+    let month = '';
+    html += evs.map((e) => {
+      const m = monthName(e.date.slice(0, 7)) + ' ' + e.date.slice(0, 4), done = added.has(e.id);
+      const label = m !== month ? `${month ? '</div>' : ''}<div class="section-label"><span>${m}</span></div><div class="group">` : '';
+      month = m;
+      return label + `<button class="row d-how" ${done ? 'disabled style="opacity:.55"' : `data-a="outlookCalTick" data-v="${esc(e.id)}"`}><span class="d-how-e">${done ? '✅' : s.pick[e.id] ? '☑️' : '⬜'}</span><div class="row-main"><div class="row-title">${esc(e.subject)}</div><div class="row-meta"><span>${fmtDay(parseYmd(e.date))}${e.time ? ', ' + e.time + (e.endTime && !e.endDate ? '–' + e.endTime : '') : ''}${e.endDate ? ' – ' + fmtDay(parseYmd(e.endDate)) + (e.endTime ? ' ' + e.endTime : '') : ''}</span>${e.where ? `<span>· ${esc(e.where)}</span>` : ''}${done ? '<span>· added</span>' : e.recurring ? '<span>· repeats</span>' : ''}</div></div></button>`;
+    }).join('') + '</div>';
+    html += '<p class="hint">They go in everyone’s diary as Work — tap one afterwards to change who it’s for or the category.</p>';
+  }
+  html += `<button class="link-btn" data-a="dateImportPick" data-id="${l.id}">Or use a calendar file (.ics)</button>`;
+  return html;
+}
 
 /* Date sheet: add or edit a date */
 function blankDate(day) { return { text: '', cat: 'other', date: day || '', time: '', endTime: '', endDate: '', where: '', yearly: false, assignees: membersSorted().map((m) => m.id), notes: '' }; }
@@ -2999,6 +3040,7 @@ function sheetHtml(s) {
     case 'diaryHow': return diaryHowSheet(s);
     case 'iphoneCal': return iphoneCalSheet(s);
     case 'dateImport': return dateImportSheet(s);
+    case 'outlookCal': return outlookCalSheet(s);
     case 'bins': return binsSheet();
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
@@ -6638,7 +6680,7 @@ start();
 /* Family dates: actions */
 async function saveDateDraft(s) {
   const d = s.draft, l = getList(s.listId);
-  const data = { cat: d.cat, time: d.time || null, endTime: d.time && d.endTime ? d.endTime : null, endDate: !d.yearly && d.endDate && d.endDate > d.date ? d.endDate : null, where: d.where.trim() || null, yearly: d.yearly || null };
+  const data = { ...(d.src ? { src: d.src } : {}), cat: d.cat, time: d.time || null, endTime: d.time && d.endTime ? d.endTime : null, endDate: !d.yearly && d.endDate && d.endDate > d.date ? d.endDate : null, where: d.where.trim() || null, yearly: d.yearly || null };
   const row = { text: d.text.trim(), due: d.date, assignees: d.assignees, notes: d.notes.trim() || null };
   if (s.id) {
     const it = getItem(s.id), old = it.data || {};
@@ -6687,6 +6729,17 @@ Object.assign(A, {
     renderSheets(true);
   },
   dateImportPick: () => $('#d-import')?.click(),
+  outlookCalOpen: (el) => { openSheet({ kind: 'outlookCal', listId: el.dataset.id, days: 60, hideRepeats: true, pick: {}, events: null }); outlookCalLoad(topSheet()); },
+  outlookCalDays: (el) => { const s = topSheet(); s.days = +el.dataset.v; outlookCalLoad(s); },
+  outlookCalRepeats: () => { const s = topSheet(); s.hideRepeats = !s.hideRepeats; renderSheets(true); },
+  outlookCalTick: (el) => { const s = topSheet(); s.pick[el.dataset.v] = !s.pick[el.dataset.v]; renderSheets(true); },
+  outlookCalAdd: async () => {
+    const s = topSheet(), l = getList(s.listId), chosen = (s.events || []).filter((e) => s.pick[e.id]);
+    if (!chosen.length) return;
+    S.sheets.pop(); renderSheets(true);
+    for (const e of chosen) await saveDateDraft({ listId: l.id, draft: { ...blankDate(e.date), text: e.subject, time: e.time, endTime: e.endTime, endDate: e.endDate, where: e.where, notes: e.notes, cat: 'work', src: { outlook: e.id } } });
+    toast(`Added ${chosen.length} date${chosen.length === 1 ? '' : 's'} from Outlook`);
+  },
   dateImportTick: (el) => { const s = topSheet(); s.pick[+el.dataset.i] = !s.pick[+el.dataset.i]; renderSheets(true); },
   dateImportAdd: async () => {
     const s = topSheet(), l = getList(s.listId), chosen = s.evs.filter((_, i) => s.pick[i]);
@@ -6709,6 +6762,7 @@ Object.assign(A, {
   diaryCopyFeed: async () => { const u = calFeedUrl(); if (!u) return; try { await navigator.clipboard.writeText(u); toast('Link copied — paste it into Outlook'); } catch { toast('Couldn’t copy'); } },
 });
 Object.assign(INPUT, {
+  outlookCalQ: (el) => { const s = topSheet(); s.q = el.value; clearTimeout(s.qt); s.qt = setTimeout(() => { renderSheets(true); const i = $('[data-input=outlookCalQ]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); },
   dateField: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; const ok = d.text.trim() && d.date; const b = $('[data-a="saveDate"]'); if (b) { b.disabled = !ok; b.style.opacity = ok ? 1 : 0.4; } },
 });
 Object.assign(CHANGE, {

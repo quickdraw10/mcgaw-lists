@@ -1,6 +1,7 @@
-// McGaw Lists — Outlook → Work list.
+// McGaw Lists — Outlook → Work list, and Outlook calendar → Family dates.
 // Reads recent work emails (read-only), asks Claude which ones need action,
 // and hands back suggested tasks for the person to tick in the app.
+// Also reads upcoming calendar events (read-only) so they can be picked into Family dates.
 // Nothing is sent, moved or changed in Outlook.
 //
 // Deploy as an Edge Function named "outlook" with JWT verification turned OFF
@@ -28,7 +29,8 @@ const REDIRECT = `${SB_URL}/functions/v1/outlook`;
 const APP_URL = env("APP_URL") || "https://quickdraw10.github.io/mcgaw-lists/";
 // Work and school accounts (Microsoft 365)
 const AUTH = "https://login.microsoftonline.com/organizations/oauth2/v2.0";
-const SCOPE = "offline_access Mail.Read User.Read";
+const SCOPE = "offline_access Mail.Read User.Read";             // email (everyone who connected before)
+const CAL_SCOPE = "offline_access Mail.Read User.Read Calendars.Read"; // asked for when connecting from now on
 const TZ = "Europe/London";
 
 const cors = {
@@ -40,19 +42,32 @@ const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: 
 const back = (q: string) => new Response(null, { status: 302, headers: { Location: `${APP_URL}?outlook=${q}#/family` } });
 
 /* ---------- Microsoft ---------- */
-async function tokenRequest(params: Record<string, string>) {
+async function tokenRequest(params: Record<string, string>, scope = SCOPE) {
   const r = await fetch(`${AUTH}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, scope: SCOPE, ...params }),
+    body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, scope, ...params }),
   });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error_description || j.error || "Microsoft sign-in failed");
   return j;
 }
-async function tokenFor(member: string) {
+// A token for this person. Calendar access needs a reconnect for anyone who connected before it was added.
+export class NeedsCalendar extends Error {}
+async function tokenFor(member: string, calendar = false) {
   const { data: a } = await getDb().from("outlook_accounts").select("*").eq("member", member).maybeSingle();
   if (!a) throw new Error("Outlook isn’t connected");
+  if (calendar) {
+    try {
+      const j = await tokenRequest({ grant_type: "refresh_token", refresh_token: a.refresh_token, redirect_uri: REDIRECT }, CAL_SCOPE);
+      if (j.refresh_token) await getDb().from("outlook_accounts").update({ refresh_token: j.refresh_token }).eq("member", member);
+      return j.access_token as string;
+    } catch (e) {
+      // Not allowed yet (the scope wasn't agreed when they connected): their email connection is left alone
+      if (/consent|scope|AADSTS65001|AADSTS70000|invalid_grant/i.test((e as Error).message)) throw new NeedsCalendar("Reconnect Outlook to let the app read your calendar");
+      throw e;
+    }
+  }
   try {
     const j = await tokenRequest({ grant_type: "refresh_token", refresh_token: a.refresh_token, redirect_uri: REDIRECT });
     if (j.refresh_token) await getDb().from("outlook_accounts").update({ refresh_token: j.refresh_token, last_error: null }).eq("member", member);
@@ -79,6 +94,36 @@ async function memberFrom(req: Request) {
   if (error || !data.user?.email) return null;
   const { data: ms } = await getDb().from("members").select("id,email,name");
   return ms?.find((m: Row) => m.email.toLowerCase() === data.user!.email!.toLowerCase()) ?? null;
+}
+
+/* ---------- reading the calendar ---------- */
+export type CalEvent = { id: string; subject: string; date: string; time: string; endDate: string; endTime: string; allDay: boolean; where: string; notes: string; link: string | null; recurring: boolean };
+export function shapeEvent(e: Row): CalEvent | null {
+  if (e.isCancelled) return null;
+  const sd = String(e.start?.dateTime || ""), ed = String(e.end?.dateTime || ""); // already UK time (Prefer header)
+  if (!sd) return null;
+  const date = sd.slice(0, 10), allDay = !!e.isAllDay;
+  let endDate = "", endTime = "";
+  if (allDay) { const last = new Date(Date.parse(ed.slice(0, 10) + "T12:00:00Z") - 864e5).toISOString().slice(0, 10); if (last > date) endDate = last; }
+  else { endTime = ed.slice(11, 16); if (ed.slice(0, 10) > date) endDate = ed.slice(0, 10); }
+  let notes = clean(e.bodyPreview).split(/_{10,}|Microsoft Teams (?:meeting|Need help)|Join on your computer/i)[0].trim();
+  if (notes.length > 400) notes = notes.slice(0, 400).replace(/\s+\S*$/, "") + "…";
+  return {
+    id: e.id, subject: clean(e.subject) || "(No title)", date, time: allDay ? "" : sd.slice(11, 16), endDate, endTime, allDay,
+    where: clean(e.location?.displayName).replace(/^Microsoft Teams Meeting$/i, "Teams"), notes, link: e.webLink ?? null, recurring: !!e.seriesMasterId,
+  };
+}
+async function upcomingEvents(token: string, days: number): Promise<CalEvent[]> {
+  const from = new Date(), to = new Date(Date.now() + days * 864e5);
+  const select = "id,subject,start,end,isAllDay,location,bodyPreview,isCancelled,seriesMasterId,webLink,showAs";
+  let next: string | undefined = `/me/calendarView?startDateTime=${from.toISOString()}&endDateTime=${to.toISOString()}&$orderby=start/dateTime&$top=100&$select=${select}`;
+  const out: CalEvent[] = [];
+  for (let page = 0; next && page < 5; page++) {
+    const j = await graph(token, next);
+    for (const e of j.value || []) { if (e.showAs === "free" && /^canceled:/i.test(e.subject || "")) continue; const x = shapeEvent(e); if (x) out.push(x); }
+    next = j["@odata.nextLink"];
+  }
+  return out;
 }
 
 /* ---------- reading the inbox ---------- */
@@ -199,7 +244,7 @@ async function handle(req: Request): Promise<Response> {
     if (!st || Date.now() - Date.parse(st.created_at) > 30 * 60 * 1000) return back("expired");
     await getDb().from("ms_auth_states").delete().eq("state", state);
     try {
-      const tok = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: REDIRECT });
+      const tok = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: REDIRECT }, CAL_SCOPE);
       const me = await graph(tok.access_token, "/me?$select=displayName,mail,userPrincipalName");
       await getDb().from("outlook_accounts").upsert({
         member: st.member, refresh_token: tok.refresh_token, ms_name: me.displayName ?? null,
@@ -228,8 +273,18 @@ async function handle(req: Request): Promise<Response> {
         await getDb().from("ms_auth_states").delete().lt("created_at", new Date(Date.now() - 3600_000).toISOString());
         const state = crypto.randomUUID();
         await getDb().from("ms_auth_states").insert({ state, member: member.id });
-        const p = new URLSearchParams({ client_id: CLIENT_ID, response_type: "code", redirect_uri: REDIRECT, response_mode: "query", scope: SCOPE, state, prompt: "select_account" });
+        const p = new URLSearchParams({ client_id: CLIENT_ID, response_type: "code", redirect_uri: REDIRECT, response_mode: "query", scope: CAL_SCOPE, state, prompt: "select_account" });
         return json({ url: `${AUTH}/authorize?${p}` });
+      }
+      case "events": {
+        const days = Math.min(365, Math.max(1, +body.days || 60));
+        try {
+          const token = await tokenFor(member.id, true);
+          return json({ events: await upcomingEvents(token, days), days });
+        } catch (e) {
+          if (e instanceof NeedsCalendar) return json({ needsReconnect: true, error: e.message });
+          throw e;
+        }
       }
       case "disconnect": {
         await getDb().from("outlook_accounts").delete().eq("member", member.id);
