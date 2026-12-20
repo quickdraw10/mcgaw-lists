@@ -1200,13 +1200,13 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .dcal-h b { font-size: 17px; }
 .dcal-w, .dcal-g { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .dcal-w span { text-align: center; font-size: 12px; font-weight: 600; color: var(--label2); padding-bottom: 4px; }
-.dcal-d { border: 0; background: none; font: inherit; color: var(--label); height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 4px; border-radius: 10px; }
+.dcal-d { border: 0; background: none; font: inherit; color: var(--label); height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 4px; border-radius: 10px; }
 .dcal-d span { width: 26px; height: 26px; line-height: 26px; border-radius: 50%; font-size: 15px; }
 .dcal-d.out { color: var(--label3, #aaa); opacity: .5; }
 .dcal-d.today span { background: var(--c, var(--accent)); color: #fff; font-weight: 700; }
 .dcal-d.sel { background: var(--fill2); }
-.dcal-d i { display: flex; gap: 3px; height: 10px; margin-top: 3px; }
-.dcal-d i b { width: 10px; height: 10px; border-radius: 50%; }
+.dcal-d i { display: flex; gap: 2px; height: 14px; margin-top: 3px; }
+.dcal-d i b { width: 14px; height: 14px; border-radius: 50%; flex: none; }
 
 /* Next bins line (home) */
 .bin-line { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--card); color: var(--label); font: inherit; text-align: left; box-shadow: var(--shadow, none); }
