@@ -1224,3 +1224,6 @@ select option:checked { background-color: var(--accent); color: #fff; }
 .w-actions .w-reads { grid-column: 1 / -1; }
 .w-poster.sq { width: 56px; height: 56px; }
 .w-hero img.sq { height: auto; aspect-ratio: 1; }
+
+a.row { text-decoration: none; color: inherit; }
+a.row .row-title { color: var(--accent); font-weight: 600; }

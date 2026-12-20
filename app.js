@@ -2170,9 +2170,8 @@ function icsFor(items, name = 'McGaw family dates') {
 }
 const calFeedUrl = (ids) => S.calToken && CFG.supabaseUrl ? `${CFG.supabaseUrl}/functions/v1/dates?k=${S.calToken}${ids ? '&ids=' + ids.join(',') : ''}` : null;
 function openIcs(items) {
-  // iPhone: open a web link to the date, which Safari hands straight to Calendar. Laptop: download the file for Outlook.
-  const url = isIOS() && calFeedUrl(items.map((i) => i.id));
-  if (url) { window.open(url, '_blank'); return; }
+  // Downloads a calendar file: on a laptop it opens in Outlook. (On an iPhone the app can't hand a file to
+  // Calendar — dateDo offers the subscription instead.)
   const blob = new Blob([icsFor(items)], { type: 'text/calendar;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -2200,6 +2199,7 @@ async function markAdded(items, on) {
 async function dateDo(l, items) {
   const how = diaryHow(l);
   if (!how) { openSheet({ kind: 'diaryHow', listId: l.id, then: items.map((i) => i.id) }); return; }
+  if (how === 'calendar' && isIOS()) { ensureCalToken().then(() => { if (topSheet()?.kind === 'iphoneCal') renderSheets(true); }); openSheet({ kind: 'iphoneCal', listId: l.id, ids: items.map((i) => i.id) }); return; }
   if (how === 'calendar') openIcs(items);
   else if (how === 'google') { if (items.length === 1) window.open(googleUrl(items[0]), '_blank'); else openIcs(items); }
   await markAdded(items, true);
@@ -2340,6 +2340,18 @@ function dateSheet(s) {
   }
   if (it && canDel) html += `<button class="btn delete-btn" data-a="deleteDate">${icon('trash', 18, 2.2)} Delete this date</button>`;
   if (it) html += `<p class="hint">Added by ${esc(memberName(it.created_by))} · ${timeAgo(it.created_at)}</p>`;
+  return html;
+}
+// iPhone: apps added to the Home Screen can't pass a single date to Calendar, so subscribe once instead
+function iphoneCalSheet(s) {
+  const l = getList(s.listId), feed = calFeedUrl(), n = s.ids.length;
+  let html = head('Add to your iPhone calendar', '<span></span>');
+  html += `<p class="hint" style="margin-top:0">On an iPhone this app can’t hand dates to Calendar one at a time. Instead, subscribe once: every family date that’s ticked for you appears in your Calendar by itself, and moves if someone changes it.</p>`;
+  if (feed) html += `<div class="group"><a class="row" href="${feed.replace(/^https:/, 'webcal:')}"><span class="d-how-e">📅</span><div class="row-main"><div class="row-title">1. Subscribe on this iPhone</div><div class="row-meta"><span>Opens Calendar — tap Subscribe, then Add</span></div></div></a>
+      <button class="row d-how" data-a="iphoneCalDone"><span class="d-how-e">✅</span><div class="row-main"><div class="row-title">2. Done — I’ve subscribed</div><div class="row-meta"><span>Your dates count as in your diary from now on</span></div></div></button></div>
+    <p class="hint">New dates can take a little while to show — iPhone checks subscribed calendars every so often. Keep the link to yourself.</p>`;
+  else html += `<p class="hint">${DEMO ? 'Works once the app is connected to Supabase.' : 'Getting your calendar link…'}</p>`;
+  html += `<button class="link-btn" data-a="iphoneCalMark">Just tick ${n === 1 ? 'it' : 'them'} as in my diary</button>`;
   return html;
 }
 function diaryHowSheet(s) {
@@ -2906,6 +2918,7 @@ function sheetHtml(s) {
     case 'watch': return watchSheet(s);
     case 'date': return dateSheet(s);
     case 'diaryHow': return diaryHowSheet(s);
+    case 'iphoneCal': return iphoneCalSheet(s);
     case 'bins': return binsSheet();
     case 'fixtures': return fixturesSheet(s);
     case 'ourTv': return ourTvSheet(s);
@@ -6592,6 +6605,18 @@ Object.assign(A, {
     await upd('lists', { id: l.id }, { settings });
     if (s.then?.length) { S.sheets.pop(); renderSheets(true); const items = s.then.map(getItem).filter(Boolean); if (items.length && v !== 'feed') dateDo(getList(l.id), items); return; }
     renderSheets(true);
+  },
+  iphoneCalDone: async () => {
+    const s = topSheet(), l = getList(s.listId);
+    await upd('lists', { id: l.id }, { settings: { ...(l.settings || {}), how: { ...(l.settings?.how || {}), [S.me]: 'feed' } } });
+    S.sheets.pop(); renderSheets(true);
+    toast('Subscribed — your family dates will appear in Calendar');
+  },
+  iphoneCalMark: async () => {
+    const s = topSheet(), items = s.ids.map(getItem).filter(Boolean);
+    S.sheets.pop(); renderSheets(true);
+    await markAdded(items, true);
+    toast(items.length === 1 ? 'Ticked as in your diary' : `Ticked ${items.length} as in your diary`, { label: 'Undo', fn: () => markAdded(items.map((i) => getItem(i.id) || i), false) });
   },
   diaryCopyFeed: async () => { const u = calFeedUrl(); if (!u) return; try { await navigator.clipboard.writeText(u); toast('Link copied — paste it into Outlook'); } catch { toast('Couldn’t copy'); } },
 });
