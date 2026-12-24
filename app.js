@@ -795,6 +795,8 @@ function render() {
   const app = $('#view');
   if (!S.me) { renderSheets(); return; }
   if (DRAG.active) { DRAG.pending = true; return; }
+  const picking = pickerOpen(app);
+  if (picking) { afterPicker(picking, () => render()); return; }
   const r = route();
   // keep focus & typing across re-renders
   const ae = document.activeElement;
@@ -3025,9 +3027,31 @@ document.addEventListener('click', (e) => { if (Date.now() < SWIPE.until) { e.st
    ============================================================ */
 function openSheet(s) { S.sheets.push({ ...s, fresh: true }); renderSheets(true); }
 function closeSheet() { S.sheets.pop(); renderSheets(true); render(); }
+// iPhone fills a date or time box the moment it's touched and opens its picker; redrawing then would close the
+// picker before anything is chosen. So while a date/time box is in use, wait until it's finished with.
+const pickerOpen = (root) => { const ae = document.activeElement; return ae && root.contains(ae) && ae.tagName === 'INPUT' && /^(date|time|datetime-local|month|week)$/.test(ae.type) ? ae : null; };
+let PTR_DOWN = false;
+document.addEventListener('pointerdown', () => { PTR_DOWN = true; }, true);
+document.addEventListener('pointerup', () => setTimeout(() => { PTR_DOWN = false; }, 0), true);
+document.addEventListener('pointercancel', () => { PTR_DOWN = false; }, true);
+function afterPicker(el, fn) {
+  if (el._waiting) return;
+  el._waiting = true;
+  el.addEventListener('blur', () => {
+    el._waiting = false;
+    // Leaving the box by tapping something (e.g. Add)? Let that tap finish first, then redraw.
+    if (!PTR_DOWN) { setTimeout(fn, 0); return; }
+    let t;
+    const done = () => { document.removeEventListener('click', done, true); clearTimeout(t); setTimeout(fn, 0); };
+    document.addEventListener('click', done, true);
+    t = setTimeout(done, 700);
+  }, { once: true });
+}
 function renderSheets(force) {
   if (typeof OWN_MEMO !== 'undefined') OWN_MEMO = new Map();
   const host = $('#sheets');
+  const picking = pickerOpen(host);
+  if (picking) { afterPicker(picking, () => renderSheets(true)); return; }
   const ae = document.activeElement;
   if (!force && ae && host.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; // don't disturb typing
   if (DRAG.active) { DRAG.pending = true; return; }
@@ -6797,5 +6821,5 @@ Object.assign(INPUT, {
 });
 Object.assign(CHANGE, {
   dateImportFile: (el) => { const l = getList(el.dataset.id); const files = [...el.files]; el.value = ''; if (l) dateImport(l, files); },
-  dateF: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; if (el.dataset.f === 'date' && d.endDate && d.endDate < d.date) d.endDate = ''; renderSheets(true); },
+  dateF: (el) => { const d = topSheet().draft; d[el.dataset.f] = el.value; if (el.dataset.f === 'date' && d.endDate && d.endDate < d.date) d.endDate = ''; const ok = d.text.trim() && d.date, b = $('[data-a="saveDate"]'); if (b) { b.disabled = !ok; b.style.opacity = ok ? 1 : 0.4; } renderSheets(true); },
 });
